@@ -68,7 +68,7 @@ full = [
     "chromadb>=1.5.9",
     "sentence-transformers>=6.1.0",
     "openai>=3.8.0,<4.0",
-    "z3-solver>=5.1.0.0",
+    "z3-solver>=5.4.1.0",
 ]
 sentry = [
     "sentry-sdk>=2.69.1",
