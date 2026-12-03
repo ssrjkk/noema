@@ -33,7 +33,8 @@ def test_write_plugin_creates_files(tmp_path):
     assert (tmp_path / "plugin.py").read_text(encoding="utf-8") == "def main():\n    return 1\n"
     runner = (tmp_path / "runner.py").read_text(encoding="utf-8")
     assert "from plugin import main" in runner
-    assert "output.json" in runner
+    assert 'RESULT_PATH = "/output/result.json"' in runner
+    assert "/workspace/output.json" not in runner, "/workspace is mounted read-only"
     assert (tmp_path / "input.json").read_text(encoding="utf-8") == '{"a": 1}'
 
 
@@ -144,16 +145,17 @@ async def test_run_container_timeout(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_run_container_parses_output_json(tmp_path, monkeypatch):
+async def test_run_container_parses_result_json(tmp_path, monkeypatch):
+    """The payload comes back through the writable ``out/`` bind mount."""
+
     class _Proc:
-        def __init__(self, plugin_dir: Path) -> None:
-            self._dir = plugin_dir
+        def __init__(self, result_file: Path) -> None:
+            self._file = result_file
             self.returncode = 0
 
         async def communicate(self):
-            (self._dir / "output.json").write_text(
-                '{"success": true, "output": "hello world"}', encoding="utf-8"
-            )
+            self._file.parent.mkdir(parents=True, exist_ok=True)
+            self._file.write_text('{"success": true, "output": "hello world"}', encoding="utf-8")
             return b"", b""
 
         def kill(self) -> None:
@@ -163,7 +165,7 @@ async def test_run_container_parses_output_json(tmp_path, monkeypatch):
             return 0
 
     async def _fake_exec(*args, **kwargs):
-        return _Proc(tmp_path)
+        return _Proc(tmp_path / "out" / "result.json")
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
     sandbox = PluginSandbox()
