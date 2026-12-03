@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sysconfig
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -26,6 +27,23 @@ _CONTAINER_WORKSPACE = "/workspace"
 _CONTAINER_OUTPUT = "/output"
 _CONTAINER_RESULT_PATH = f"{_CONTAINER_OUTPUT}/{_RESULT_FILENAME}"
 _STDOUT_MARKER = "NOEMA_SANDBOX_RESULT:"
+
+
+def _uid_flags(platform: str, uid: int, gid: int) -> list[str]:
+    """``docker run`` arguments putting the container in the staging dir owner's shoes.
+
+    The image has no ``USER`` line, so the container starts as uid 0, and
+    ``--cap-drop=ALL`` takes ``DAC_OVERRIDE`` away from it — that root is still stopped
+    by plain file modes. Linux passes those modes through a bind mount unchanged, so a
+    ``tempfile`` directory (``0700``, owned by whoever runs noema) is unreadable inside
+    the container: every plugin died with ``EACCES`` on ``/workspace/runner.py`` before
+    any of its code ran. Naming the owner fixes that without widening a permission.
+    Docker Desktop remaps ids on its own, and uid 0 already owns what a root host
+    staged, so neither case needs the flag.
+    """
+    if not platform.startswith("linux") or uid == 0:
+        return []
+    return ["-u", f"{uid}:{gid}"]
 
 
 @dataclass
@@ -256,11 +274,13 @@ _emit(output)
 
         self._validate_volumes(extra_volumes, allowed_host)
         (plugin_dir / _HOST_OUTPUT_DIR).mkdir(exist_ok=True)
+        owner = plugin_dir.stat()
 
         cmd = [
             "docker",
             "run",
             "--rm",
+            *_uid_flags(sysconfig.get_platform(), owner.st_uid, owner.st_gid),
             f"--memory={self.config.max_memory}",
             f"--cpus={self.config.max_cpus}",
             f"--tmpfs=/tmp:size={self.config.tmpfs_size}",

@@ -9,12 +9,14 @@ modes on the ``docker run`` argv, and the host-side path the parent reads back.
 from __future__ import annotations
 
 import ast
+import os
+import sysconfig
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from noema.sandbox.docker import PluginSandbox, SandboxConfig
+from noema.sandbox.docker import PluginSandbox, SandboxConfig, _uid_flags
 
 Mount = tuple[str, str, str]
 
@@ -191,6 +193,39 @@ async def test_isolation_flags_are_kept(tmp_path: Path) -> None:
     assert any(m[1] == "/workspace" and m[2] == "ro" for m in _mounts(cmd)), (
         "plugin code must stay immutable inside the container"
     )
+
+
+@pytest.mark.parametrize(
+    ("platform", "uid", "gid", "expected"),
+    [
+        ("linux-x86_64", 1001, 1002, ["-u", "1001:1002"]),
+        ("linux-x86_64", 0, 0, []),
+        ("win-amd64", 1001, 1002, []),
+        ("darwin", 501, 20, []),
+    ],
+)
+def test_container_identity_is_the_staging_dir_owner(platform, uid, gid, expected) -> None:
+    """Cap-dropped root cannot read a ``0700`` mount, so the container needs the owner's uid.
+
+    The image has no ``USER`` line and ``--cap-drop=ALL`` removes ``DAC_OVERRIDE``, which
+    left the container as a uid the staging directory's own mode refused: real CI proved
+    it as ``can't open file '/workspace/runner.py': [Errno 13] Permission denied`` for
+    every plugin. Host root needs no flag because it already owns what it staged, and
+    Docker Desktop maps ids on its own, so only a non-root Linux host names one.
+    """
+    assert _uid_flags(platform, uid, gid) == expected
+
+
+async def test_staging_owner_identity_reaches_the_command(tmp_path: Path, monkeypatch) -> None:
+    """A decision that never reaches the argv fixes nothing."""
+    monkeypatch.setattr(sysconfig, "get_platform", lambda: "linux-x86_64")
+    staged = os.stat_result((0o040700, 0, 0, 1, 4321, 9999, 0, 0, 0, 0))
+    monkeypatch.setattr(Path, "stat", lambda self, *_a, **_kw: staged)
+
+    cmd, _runner = await _capture(tmp_path)
+
+    assert "-u" in cmd, "the container is left as a uid that cannot open the read-only mount"
+    assert cmd[cmd.index("-u") + 1] == "4321:9999"
 
 
 async def test_extra_volumes_stay_read_only(tmp_path: Path) -> None:
