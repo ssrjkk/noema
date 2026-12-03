@@ -2,17 +2,84 @@
 
 from __future__ import annotations
 
-import importlib
+import ast
+import hashlib
+import importlib.util
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from noema.logging import get_logger
+from noema.sandbox.static_check import _STDLIB_MODULES, analyze_code
 
 if TYPE_CHECKING:
+    from collections.abc import MutableMapping
+    from types import ModuleType
+
     from noema.agents.base import BaseAgent
     from noema.kernels.base import BaseKernel
 
 logger = get_logger(__name__)
+
+_MODULE_PREFIX = "noema_plugin_"
+
+
+def _imported_roots(source: str) -> set[str]:
+    """Top-level module names the plugin source asks for."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                roots.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+    return roots
+
+
+def _allowed_plugin_imports(plugin_dir: Path, source: str) -> set[str]:
+    """What a plugin may import: stdlib, the framework, and what is really there.
+
+    Mirrors ``noema.experiments.gate._environment_import_roots``: a third-party
+    root passes only when it resolves in the running interpreter, so a dependency
+    nobody installed is named before the plugin executes in-process. Sibling
+    files of the plugin are importable because the directory is on ``sys.path``
+    while its module runs.
+    """
+    allowed = set(_STDLIB_MODULES) | {"noema"} | {p.stem for p in plugin_dir.glob("*.py")}
+    for root in _imported_roots(source) - allowed:
+        try:
+            if importlib.util.find_spec(root) is not None:
+                allowed.add(root)
+        except (ImportError, ValueError, AttributeError):
+            continue  # unresolvable stays blocked, fail closed
+    return allowed
+
+
+def _module_name_for(plugin_dir: Path, plugin_file: Path) -> str:
+    """A per-file module identity, so two plugins can never share one cache slot."""
+    digest = hashlib.sha1(str(plugin_file.resolve()).encode(), usedforsecurity=False).hexdigest()
+    slug = plugin_dir.name.replace("-", "_").replace(" ", "_")[:32] or "plugin"
+    return f"{_MODULE_PREFIX}{slug}_{digest[:12]}"
+
+
+def _drop_plugin_modules(
+    modules: MutableMapping[str, ModuleType], module_name: str, plugin_dir: Path
+) -> None:
+    """Forget the plugin module and every sibling it pulled in from its directory."""
+    modules.pop(module_name, None)
+    for name in [n for n in modules if n != module_name]:
+        origin = getattr(modules[name], "__file__", None)
+        if not origin:
+            continue
+        try:
+            if Path(origin).resolve().is_relative_to(plugin_dir):
+                modules.pop(name, None)
+        except OSError:
+            continue
 
 
 class PluginMeta:
@@ -127,12 +194,36 @@ class PluginManager:
             dependencies=meta_data.get("dependencies", []),
         )
 
-        # Load the module
-        import sys
+        # The plugin's top-level code runs in this process, so it is parsed and
+        # checked against what this environment actually provides first: a broken
+        # or unresolvable plugin is refused instead of half-executed.
+        source = plugin_file.read_text(encoding="utf-8")
+        issues = analyze_code(source, allowed_imports=_allowed_plugin_imports(path, source))
+        if issues:
+            logger.error(
+                "plugin_rejected",
+                plugin=meta.name,
+                path=str(plugin_file),
+                issues=[issue.render() for issue in issues[:5]],
+            )
+            return None
 
+        # Each plugin gets a module name derived from its own path. Importing
+        # every plugin under the single name "plugin" meant a plugin loaded while
+        # another one was still awaiting its setup() picked up that other
+        # directory's cached module.
+        module_name = _module_name_for(path, plugin_file)
+        spec = importlib.util.spec_from_file_location(module_name, plugin_file)
+        if spec is None or spec.loader is None:
+            logger.error(f"cannot create an import spec for {plugin_file}")
+            return None
+
+        # The directory goes on sys.path only while this module executes, so a
+        # plugin's sibling files stay importable without the path staying open.
         sys.path.insert(0, str(path))
+        sys.modules[module_name] = module = importlib.util.module_from_spec(spec)
         try:
-            module = importlib.import_module("plugin")
+            spec.loader.exec_module(module)
             plugin_class = getattr(module, "PluginImpl", None)
             if plugin_class and issubclass(plugin_class, Plugin):
                 plugin = plugin_class(meta)
@@ -146,7 +237,7 @@ class PluginManager:
             logger.error(f"Failed to load plugin from {plugin_path}: {e}")
         finally:
             sys.path.pop(0)
-            sys.modules.pop("plugin", None)
+            _drop_plugin_modules(sys.modules, module_name, path.resolve())
 
         return None
 
