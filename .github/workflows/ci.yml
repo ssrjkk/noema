@@ -135,6 +135,38 @@ jobs:
             tests/test_static_verdict.py \
             -v --tb=short --timeout=120
 
+  sandbox-e2e:
+    name: Sandbox end-to-end (real Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: lint
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      # Every other job mocks the container, so nothing proved a plugin could
+      # actually run end to end. This job builds the real sandbox image and
+      # executes the integration tests against a live daemon.
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Build sandbox image
+        run: docker build -f deploy/docker/sandbox.Dockerfile -t noema-sandbox:e2e .
+
+      - name: Run sandbox integration tests
+        env:
+          NOEMA_API_RATE_LIMIT_ENABLED: "false"
+          NOEMA_SANDBOX_DOCKER_IMAGE: noema-sandbox:e2e
+        run: |
+          python -m pytest tests/test_sandbox_docker_integration.py -v --tb=short --timeout=180
+
   security:
     name: Security Scan
     runs-on: ubuntu-latest
