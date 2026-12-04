@@ -74,7 +74,7 @@ sentry = [
     "sentry-sdk>=3.0.2",
 ]
 grpc = [
-    "grpcio>=1.60",
+    "grpcio>=1.85.4",
     "grpcio-tools>=1.85.1",
     "protobuf>=7.36.1",
 ]
