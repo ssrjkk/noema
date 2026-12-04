@@ -34,6 +34,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "chaos: fail-closed verification under hostile environment mutation (--chaos)",
     )
+    config.addinivalue_line(
+        "markers",
+        "docker: needs a live Docker daemon and the sandbox image (skipped without them)",
+    )
 
 
 @pytest.fixture(autouse=True)

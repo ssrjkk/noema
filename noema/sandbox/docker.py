@@ -5,16 +5,45 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sysconfig
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from noema.config.settings import get_settings
 from noema.logging import get_logger
 
 log = get_logger(__name__)
+
+# The plugin dir is bind-mounted read-only at /workspace so plugin code and the
+# runner cannot be tampered with from inside the container; results travel back
+# through a separate writable bind mount. Container-side paths stay plain
+# strings: pathlib would rewrite them with host separators on Windows.
+_HOST_OUTPUT_DIR = "out"
+_RESULT_FILENAME = "result.json"
+_CONTAINER_WORKSPACE = "/workspace"
+_CONTAINER_OUTPUT = "/output"
+_CONTAINER_RESULT_PATH = f"{_CONTAINER_OUTPUT}/{_RESULT_FILENAME}"
+_STDOUT_MARKER = "NOEMA_SANDBOX_RESULT:"
+
+
+def _uid_flags(platform: str, uid: int, gid: int) -> list[str]:
+    """``docker run`` arguments putting the container in the staging dir owner's shoes.
+
+    The image has no ``USER`` line, so the container starts as uid 0, and
+    ``--cap-drop=ALL`` takes ``DAC_OVERRIDE`` away from it — that root is still stopped
+    by plain file modes. Linux passes those modes through a bind mount unchanged, so a
+    ``tempfile`` directory (``0700``, owned by whoever runs noema) is unreadable inside
+    the container: every plugin died with ``EACCES`` on ``/workspace/runner.py`` before
+    any of its code ran. Naming the owner fixes that without widening a permission.
+    Docker Desktop remaps ids on its own, and uid 0 already owns what a root host
+    staged, so neither case needs the flag.
+    """
+    if not platform.startswith("linux") or uid == 0:
+        return []
+    return ["-u", f"{uid}:{gid}"]
 
 
 @dataclass
@@ -39,6 +68,7 @@ class SandboxConfig:
     max_memory: str = "256m"
     max_cpus: float = 0.5
     network_disabled: bool = True
+    network: str = "bridge"
     read_only_root: bool = True
     tmpfs_size: str = "128m"
     allowed_paths: list[str] = field(default_factory=list)
@@ -52,7 +82,8 @@ class PluginSandbox:
     - Read-only root filesystem
     - Memory + CPU limits
     - Execution timeout
-    - No access to host filesystem (except mounted plugin dir)
+    - No access to host filesystem (except the mounted plugin dir, read-only,
+      plus its empty ``out/`` subdirectory mounted writable for the result)
     - Dropped all capabilities except SYS_NICE
     """
 
@@ -144,7 +175,34 @@ class PluginSandbox:
 import json
 import sys
 import traceback
-from plugin import {entry_point}
+
+RESULT_PATH = "{_CONTAINER_RESULT_PATH}"
+STDOUT_MARKER = "{_STDOUT_MARKER}"
+
+
+def _emit(output):
+    payload = json.dumps(output)
+    # Primary channel: the writable /output bind mount the parent reads back.
+    try:
+        with open(RESULT_PATH, "w") as f:
+            f.write(payload)
+    except OSError:
+        pass
+    # Fallback channel: stdout, so a missing bind mount is never reported as a
+    # failure of the plugin that ran perfectly.
+    sys.stdout.write(STDOUT_MARKER + payload + "\\n")
+    sys.stdout.flush()
+
+
+try:
+    from plugin import {entry_point}
+except Exception as e:
+    _emit({{
+        "success": False,
+        "error": f"{{type(e).__name__}}: {{e}}",
+        "traceback": traceback.format_exc(),
+    }})
+    raise SystemExit(0)
 
 input_data = None
 try:
@@ -163,9 +221,9 @@ try:
 except Exception as e:
     output = {{"success": False, "error": f"{{type(e).__name__}}: {{e}}", "traceback": traceback.format_exc()}}
 
-with open("/workspace/output.json", "w") as f:
-    json.dump(output, f)
+_emit(output)
 """
+
         (plugin_dir / "runner.py").write_text(runner, encoding="utf-8")
 
         # Input data
@@ -192,6 +250,19 @@ with open("/workspace/output.json", "w") as f:
             if not any(resolved == base or base in resolved.parents for base in allowed):
                 raise ValueError(f"Volume host path not allowed: {host}")
 
+    def _read_result(self, plugin_dir: Path, stdout: bytes) -> dict[str, Any] | None:
+        """Recover the runner payload: writable bind mount first, stdout second."""
+        result_file = plugin_dir / _HOST_OUTPUT_DIR / _RESULT_FILENAME
+        if result_file.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                return cast("dict[str, Any]", json.loads(result_file.read_text(encoding="utf-8")))
+
+        for line in stdout.decode(errors="replace").splitlines():
+            if line.startswith(_STDOUT_MARKER):
+                with contextlib.suppress(json.JSONDecodeError):
+                    return cast("dict[str, Any]", json.loads(line[len(_STDOUT_MARKER) :]))
+        return None
+
     async def _run_container(
         self,
         plugin_dir: Path,
@@ -202,24 +273,36 @@ with open("/workspace/output.json", "w") as f:
         get_settings()
 
         self._validate_volumes(extra_volumes, allowed_host)
+        (plugin_dir / _HOST_OUTPUT_DIR).mkdir(exist_ok=True)
+        owner = plugin_dir.stat()
 
         cmd = [
             "docker",
             "run",
             "--rm",
-            "--read-only" if self.config.read_only_root else "",
+            *_uid_flags(sysconfig.get_platform(), owner.st_uid, owner.st_gid),
             f"--memory={self.config.max_memory}",
             f"--cpus={self.config.max_cpus}",
-            f"--network={'' if not self.config.network_disabled else 'none'}",
             f"--tmpfs=/tmp:size={self.config.tmpfs_size}",
             # Drop capabilities
             "--cap-drop=ALL",
             "--cap-add=SYS_NICE",
             # No new privileges
             "--security-opt=no-new-privileges",
-            # Volume mounts
-            f"-v={plugin_dir}:/workspace:ro",
+            # Volume mounts: the plugin dir is immutable, results travel back
+            # through their own writable bind mount.
+            f"-v={plugin_dir}:{_CONTAINER_WORKSPACE}:ro",
+            f"-v={plugin_dir / _HOST_OUTPUT_DIR}:{_CONTAINER_OUTPUT}:rw",
         ]
+
+        if self.config.read_only_root:
+            cmd.append("--read-only")
+
+        # An empty `--network=` aborts the container at the CLI, so the flag is
+        # only emitted when a network is actually named.
+        network = "none" if self.config.network_disabled else self.config.network
+        if network:
+            cmd.append(f"--network={network}")
 
         # Add extra volumes (always read-only)
         for host, container in extra_volumes.items():
@@ -233,12 +316,9 @@ with open("/workspace/output.json", "w") as f:
             [
                 self.config.image,
                 "python",
-                "/workspace/runner.py",
+                f"{_CONTAINER_WORKSPACE}/runner.py",
             ]
         )
-
-        # Filter empty strings
-        cmd = [c for c in cmd if c]
 
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -263,16 +343,14 @@ with open("/workspace/output.json", "w") as f:
                 )
 
             # Parse output
-            output_file = plugin_dir / "output.json"
-            if output_file.is_file():
-                with contextlib.suppress(json.JSONDecodeError):
-                    output_data = json.loads(output_file.read_text(encoding="utf-8"))
-                    return SandboxResult(
-                        success=output_data.get("success", False),
-                        output=output_data.get("output", ""),
-                        error=output_data.get("error", ""),
-                        exit_code=proc.returncode or 0,
-                    )
+            output_data = self._read_result(plugin_dir, stdout)
+            if output_data is not None:
+                return SandboxResult(
+                    success=output_data.get("success", False),
+                    output=output_data.get("output", ""),
+                    error=output_data.get("error", ""),
+                    exit_code=proc.returncode or 0,
+                )
 
             return SandboxResult(
                 success=(proc.returncode == 0),
