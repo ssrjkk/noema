@@ -332,6 +332,39 @@ def test_store_hybrid_view_follows_tier_mutations(tmp_path) -> None:
     ), f"a cached view survived a procedure mutation; {_view_state(store, procedure.id)}"
 
 
+def test_write_clock_ahead_of_read_clock_keeps_new_rows_visible(tmp_path, monkeypatch) -> None:
+    """A row must not be judged "not yet valid" by a clock that reads behind its own stamp.
+
+    ``_hybrid_records`` derives ``valid_from`` from the store's epoch stamps while
+    ``retrieve`` samples ``datetime.now(UTC)``. ``time.time()`` on Windows moves in 15.625 ms
+    ticks (``time.get_clock_info("time").resolution == 0.015625``) and is not ordered against
+    ``datetime.now(UTC)``: 50 000 back-to-back pairs of ``epoch_to_utc(time.time())`` then
+    ``datetime.now(UTC)`` left the stamp ahead of the later read in 1 290 of them, by exactly
+    1 us — the same 1 us as ``age_ms=-0.001`` in run 47373522692, where a fact written two
+    lines earlier was filtered out by ``is_valid_at``. One clock must serve both sides.
+    """
+    store = MemoryStore(persist_dir=str(tmp_path / "mem"), auto_save=False)
+    leading = datetime.now(UTC).timestamp() + 0.015625
+    monkeypatch.setattr("noema.memory.store.time.time", lambda: leading)
+    fact = store.learn_fact(topic="billing", fact="Retry budgets are capped at three attempts")
+    episode = store.record_episode(
+        task_description="Flush the write queue",
+        solution_summary="drain and ack",
+        outcome="success",
+    )
+    replacement = store.supersede_fact(fact.id, topic="billing", fact="Retry budgets are capped")
+    monkeypatch.undo()
+
+    fact_hits = _hit_ids(store.search_hybrid("retry budget capped", top_k=5))
+    assert any(rid.endswith(replacement.id) for rid in fact_hits), (
+        f"the write clock led the read clock by one tick; {_view_state(store, replacement.id)}"
+    )
+    episode_hits = _hit_ids(store.search_hybrid("write queue drain ack", top_k=5))
+    assert any(rid.endswith(episode.id) for rid in episode_hits), (
+        f"an episode stamped ahead of the read clock vanished; {_view_state(store, episode.id)}"
+    )
+
+
 def test_store_hybrid_view_drops_what_a_mutation_removed(tmp_path) -> None:
     store = MemoryStore(persist_dir=str(tmp_path / "mem"), auto_save=False)
     gone = store.learn_fact(topic="cache", fact="Redis evicts under memory pressure")
