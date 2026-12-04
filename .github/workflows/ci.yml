@@ -82,12 +82,6 @@ jobs:
             --cov-report=xml \
             --cov-report=html
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
-        with:
-          files: ./coverage.xml
-          fail_ci_if_error: false
-
       - name: Upload test results
         uses: actions/upload-artifact@v7
         if: always()
@@ -96,6 +90,49 @@ jobs:
           path: |
             results.xml
             htmlcov/
+
+  ci-log-guard:
+    name: CI Log Guard (no masked upload failures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: test
+    # A step that prints an error and still exits 0 is invisible in the check
+    # list, so the only honest place to read it is the finished log. The log
+    # archive endpoint needs actions:read, which the repo default above withholds.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Fetch this run's job logs
+        env:
+          RUN_ID: ${{ github.run_id }}
+          API_URL: ${{ github.api_url }}
+          REPOSITORY: ${{ github.repository }}
+          RUNNER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          fetched=""
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL -o ci-logs.zip \
+                 -H "Authorization: Bearer $RUNNER_TOKEN" \
+                 "$API_URL/repos/$REPOSITORY/actions/runs/$RUN_ID/logs"; then
+              fetched="yes"
+              break
+            fi
+            echo "log archive not ready (attempt $attempt), retrying in 10s"
+            sleep 10
+          done
+          test -n "$fetched"
+          test -s ci-logs.zip
+
+      - name: Scan logs for upload failures the steps ignored
+        run: python scripts/check_ci_log_hygiene.py ci-logs.zip
 
   z3-verification:
     name: Z3 / CEGIS / MKS (full extras)
