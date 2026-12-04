@@ -20,8 +20,14 @@ while a single job log is readable the moment that job ends (job 145248260082:
 ``BlobNotFound`` at 17:58:55 while it ran, ``Last-Modified 18:00:09`` - exactly its
 ``completed_at`` - afterwards).
 
-Exit code is 1 when a marker is found, when a job that should have a log has none, or
-when no log text could be read at all (an empty scan proves nothing), 0 otherwise.
+Exactly one job in the run cannot have a log while the guard runs: the guard itself, for
+the same reason - run 47396493270 died on ``job 145268901856 ... The specified blob does
+not exist``, which is the job doing the reading. That one is skipped; more than one
+unfinished job is an error, because the guard's ``needs`` covers every other job.
+
+Exit code is 1 when a marker is found, when a finished job has no readable log, when more
+than one job is still running, or when no log text could be read at all (an empty scan
+proves nothing), 0 otherwise.
 """
 
 from __future__ import annotations
@@ -125,8 +131,18 @@ def _job_texts(api: str, repo: str, token: str, run_id: str) -> list[tuple[str, 
         page += 1
 
     texts: list[tuple[str, str]] = []
+    unfinished = [job for job in jobs if job["status"] != "completed"]
+    for job in unfinished:
+        print(f"  no log yet for {job['name']} (job {job['id']}): status={job['status']}")
+    if len(unfinished) > 1:
+        raise SystemExit(
+            f"FAIL  {len(unfinished)} jobs had not finished when this scan ran, so the run "
+            "could not be read whole; a job missing from the guard's needs is the reason"
+        )
     for job in jobs:
         name = f"{job['name']} (job {job['id']})"
+        if job["status"] != "completed":
+            continue
         if job["conclusion"] == "skipped":
             print(f"  skipped job wrote no log: {name}")
             continue
