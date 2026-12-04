@@ -73,17 +73,27 @@ def test_coverage_report_still_reaches_an_artifact():
     assert "htmlcov/" in ci, "the readable report must still be uploaded for every OS"
 
 
-def test_log_scanner_is_wired_after_the_matrix():
+def test_log_scanner_reads_every_job_of_the_run():
     jobs = yaml.safe_load(_workflow_texts()["ci.yml"])["jobs"]
     guard = jobs.get("ci-log-guard")
     assert guard, "ci-log-guard job is missing from ci.yml"
-    assert guard["needs"] == "test", (
-        "the guard has to read logs the matrix already finished writing"
+    uncovered = set(jobs) - {"ci-log-guard"} - set(guard["needs"])
+    assert not uncovered, (
+        "the scanner can only read logs of jobs that finished before it started, so a "
+        f"job outside its needs makes the OK below the check list a lie: {sorted(uncovered)}"
+    )
+    assert guard.get("if") == "always()", (
+        "gate is skipped on push runs; without always() the guard is skipped with it "
+        "and the check list silently shows no guard"
     )
     runs = " ".join(str(step.get("run", "")) for step in guard["steps"])
-    assert "scripts/check_ci_log_hygiene.py" in runs, "the guard job must invoke the scanner"
+    assert "check_ci_log_hygiene.py --run" in runs, "the guard job must invoke the scanner"
+    assert "actions/runs/" not in runs, (
+        "the run-wide log archive answers 404 until the whole run is over, so the guard "
+        "must fetch per-job logs instead"
+    )
     assert "actions: read" in yaml.dump(guard.get("permissions")), (
-        "the run-log archive endpoint is unreachable without actions:read"
+        "the job log endpoints are unreachable without actions:read"
     )
 
 
