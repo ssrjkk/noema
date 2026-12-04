@@ -271,13 +271,47 @@ def _hit_ids(hits) -> set[str]:
     return {hit.record.record_id for hit in hits}
 
 
+def _view_state(store, suffix: str) -> str:
+    """Why a row is missing, in the units the validity filter actually uses.
+
+    The rebuild is deterministic (list-ordered ids, stable sorts), so a missing row is either
+    absent from the view or filtered by ``is_valid_at`` — two different defects that a bare id
+    list cannot separate. The filter runs at the instant the retrieval takes, not the instant this
+    message is built, and those two instants are the same order as the effect being diagnosed, so
+    the verdict is bracketed instead of pinned to one clock reading. Measured on Windows with the
+    retrieval clock monkeypatched: the stamp-to-read gap in these tests is 1.5-2.5 ms, a clock 5 ms
+    behind still finds the row and a clock 50 ms behind drops it — which is what a backward
+    wall-clock step between write and read does.
+    """
+    now = datetime.now(UTC)
+    record = next(
+        (rec for rid, rec in store.hybrid_memory()._records.items() if rid.endswith(suffix)),  # noqa: SLF001
+        None,
+    )
+    if record is None:
+        return f"row *{suffix} is not in the view"
+    probes = {
+        "now-50ms": now - timedelta(milliseconds=50),
+        "now": now,
+        "now+50ms": now + timedelta(milliseconds=50),
+    }
+    bracket = " ".join(f"valid_at({k})={record.is_valid_at(v)}" for k, v in probes.items())
+    return (
+        f"row {record.record_id} valid_from={record.valid_from.isoformat()} "
+        f"read_now={now.isoformat()} "
+        f"age_ms={(now - record.valid_from).total_seconds() * 1000:.3f} {bracket} "
+        "— absent from the view means a stale cache, present with a false bracket means the "
+        "retrieval clock read at or before valid_from"
+    )
+
+
 def test_store_hybrid_view_follows_tier_mutations(tmp_path) -> None:
     store = MemoryStore(persist_dir=str(tmp_path / "mem"), auto_save=False)
     fact = store.learn_fact(topic="billing", fact="Idempotency keys are mandatory for payments")
     assert any(
         rid.endswith(fact.id)
         for rid in _hit_ids(store.search_hybrid("idempotency payments", top_k=5))
-    ), "the view never picked up a fact added after it was built"
+    ), f"the view never picked up a fact added after it was built; {_view_state(store, fact.id)}"
 
     episode = store.record_episode(
         task_description="Rotate the signing key",
@@ -287,7 +321,7 @@ def test_store_hybrid_view_follows_tier_mutations(tmp_path) -> None:
     assert any(
         rid.endswith(episode.id)
         for rid in _hit_ids(store.search_hybrid("signing key rotation", top_k=5))
-    ), "a cached view survived a tier mutation"
+    ), f"a cached view survived a tier mutation; {_view_state(store, episode.id)}"
 
     procedure = store.store_procedure(
         procedure_name="canary rollout", steps=["bake", "promote", "verify"]
@@ -295,7 +329,7 @@ def test_store_hybrid_view_follows_tier_mutations(tmp_path) -> None:
     assert any(
         rid.endswith(procedure.id)
         for rid in _hit_ids(store.search_hybrid("canary bake promote", top_k=5))
-    ), "a cached view survived a procedure mutation"
+    ), f"a cached view survived a procedure mutation; {_view_state(store, procedure.id)}"
 
 
 def test_store_hybrid_view_drops_what_a_mutation_removed(tmp_path) -> None:
