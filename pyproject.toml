@@ -27,6 +27,11 @@ dependencies = [
 
     # API
     "fastapi>=0.143.0",
+    # fastapi's native telemetry calls opentelemetry._logs.get_logger() with three
+    # positional arguments; opentelemetry-api 1.46.0 made all but the first one
+    # keyword-only. Drop this bound when fastapi adopts the new signature -
+    # tests/test_otel_telemetry_compat.py fails on any incompatible pair.
+    "opentelemetry-api>=1.44.0,<1.46",
     "uvicorn[standard]>=0.54.0",
 
     # Data structures
