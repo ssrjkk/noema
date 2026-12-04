@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING
 
@@ -285,3 +286,126 @@ class TestAggregation:
 def test_default_plugin_dirs_leave_nothing_to_discover(dirs):
     manager = PluginManager(plugin_dirs=dirs)
     assert manager.plugins == {}
+
+
+# ---------------------------------------------------------------------------
+# Pre-import static gate
+# ---------------------------------------------------------------------------
+
+# Writes a marker file, then trips the gate. The marker must never appear: that
+# is what proves the source was refused instead of half-executed.
+UNDEFINED_NAME_SOURCE = """
+import os
+from pathlib import Path
+
+Path(os.environ["PLUGIN_SIDE_EFFECT"]).write_text("executed")
+print(value_that_was_never_defined)
+"""
+
+UNINSTALLED_DEP_SOURCE = """
+import os
+from pathlib import Path
+
+Path(os.environ["PLUGIN_SIDE_EFFECT"]).write_text("executed")
+import definitely_not_installed_xyz_9f3
+"""
+
+SIBLING_SOURCE = """
+from noema.plugins.manager import Plugin
+from helper import MARKER
+
+
+class PluginImpl(Plugin):
+    async def setup(self) -> None:
+        await super().setup()
+        self.register_kernel(MARKER)
+"""
+
+# setup() yields to the loop, which is what lets a second load overlap the first.
+SLOW_SETUP_TEMPLATE = """
+import asyncio
+
+from noema.plugins.manager import Plugin
+
+
+class PluginImpl(Plugin):
+    async def setup(self) -> None:
+        await asyncio.sleep(0)
+        await super().setup()
+        self.register_kernel("{marker}")
+"""
+
+
+class TestImportGate:
+    async def test_plugin_with_an_undefined_name_never_executes(self, tmp_path: Path, monkeypatch):
+        marker = tmp_path / "side_effect.txt"
+        monkeypatch.setenv("PLUGIN_SIDE_EFFECT", str(marker))
+        plugin_dir = _write_plugin(tmp_path, "undefined", UNDEFINED_NAME_SOURCE, _meta("undefined"))
+
+        assert await PluginManager().load_plugin(str(plugin_dir)) is None
+        assert not marker.exists(), "the gate ran after the plugin already executed"
+
+    async def test_plugin_importing_an_uninstalled_package_is_refused(
+        self, tmp_path: Path, monkeypatch
+    ):
+        marker = tmp_path / "side_effect.txt"
+        monkeypatch.setenv("PLUGIN_SIDE_EFFECT", str(marker))
+        plugin_dir = _write_plugin(
+            tmp_path, "missingdep", UNINSTALLED_DEP_SOURCE, _meta("missingdep")
+        )
+
+        assert await PluginManager().load_plugin(str(plugin_dir)) is None
+        assert not marker.exists()
+
+    async def test_declared_dependency_still_needs_to_resolve(self, tmp_path: Path):
+        """A dependency named in the meta file is not a licence to import air."""
+        source = (
+            "from noema.plugins.manager import Plugin\nimport definitely_not_installed_xyz_9f3\n"
+        )
+        plugin_dir = _write_plugin(
+            tmp_path,
+            "lying",
+            source,
+            _meta("lying", dependencies=["definitely_not_installed_xyz_9f3"]),
+        )
+
+        assert await PluginManager().load_plugin(str(plugin_dir)) is None
+
+    async def test_sibling_module_of_the_plugin_stays_importable(self, tmp_path: Path):
+        plugin_dir = _write_plugin(tmp_path, "withhelper", SIBLING_SOURCE, _meta("withhelper"))
+        (plugin_dir / "helper.py").write_text('MARKER = "from-sibling"\n', encoding="utf-8")
+        manager = PluginManager()
+
+        plugin = await manager.load_plugin(str(plugin_dir))
+
+        assert plugin is not None, "the gate refused a plugin whose sibling import resolves"
+        assert manager.get_all_kernels() == ["from-sibling"]
+
+    async def test_no_plugin_module_survives_the_load(self, tmp_path: Path):
+        import sys
+
+        plugin_dir = _write_plugin(tmp_path, "withhelper2", SIBLING_SOURCE, _meta("withhelper2"))
+        (plugin_dir / "helper.py").write_text('MARKER = "sibling"\n', encoding="utf-8")
+
+        await PluginManager().load_plugin(str(plugin_dir))
+
+        leftovers = [name for name in sys.modules if name.startswith("noema_plugin_")]
+        assert leftovers == []
+        assert "helper" not in sys.modules
+
+    async def test_overlapping_loads_keep_their_own_implementation(self, tmp_path: Path):
+        """Two plugins loading at once must not share one cached module."""
+        first = _write_plugin(
+            tmp_path, "slow", SLOW_SETUP_TEMPLATE.format(marker="A"), _meta("slow")
+        )
+        second = _write_plugin(
+            tmp_path, "fast", SLOW_SETUP_TEMPLATE.format(marker="B"), _meta("fast")
+        )
+        manager = PluginManager()
+
+        await asyncio.gather(
+            manager.load_plugin(str(first)),
+            manager.load_plugin(str(second)),
+        )
+
+        assert sorted(manager.get_all_kernels()) == ["A", "B"]
