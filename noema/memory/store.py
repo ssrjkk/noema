@@ -61,6 +61,20 @@ def _parse_iso_datetime(value: object) -> datetime:
     return datetime.now(UTC)
 
 
+def _validity_epoch() -> float:
+    """Epoch seconds for bi-temporal stamps, taken from the clock retrieval reads.
+
+    ``time.time()`` advances on a 15.625 ms tick on Windows while ``datetime.now(UTC)``
+    reports microseconds, and the two are not mutually ordered: 50 000 back-to-back
+    ``epoch_to_utc(time.time())`` then ``datetime.now(UTC)`` pairs put the stamp 1 us ahead of
+    the later read in 1 290 of them. ``MemoryRecord.is_valid_at`` filters
+    ``at_time < valid_from``, so a row whose stamp leads the read instant disappears as "not
+    yet valid". Stamping from the read clock makes the flooring in ``epoch_to_utc`` safe:
+    0 violations in 50 000 samples.
+    """
+    return datetime.now(UTC).timestamp()
+
+
 def _failure_to_dict(pattern: FailurePattern) -> dict[str, Any]:
     data: dict[str, Any] = asdict(pattern)
     data["created_at"] = pattern.created_at.isoformat()
@@ -81,7 +95,7 @@ def _failure_from_dict(data: dict[str, Any]) -> FailurePattern:
 
 class EpisodicMemory(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
-    timestamp: float = Field(default_factory=time.time)
+    timestamp: float = Field(default_factory=_validity_epoch)
     task_description: str = ""
     solution_summary: str = ""
     tech_stack: str = ""
@@ -103,7 +117,7 @@ class SemanticMemory(BaseModel):
     tags: list[str] = Field(default_factory=list)
     # Bi-temporal bookkeeping: a corrected fact does not delete its predecessor,
     # it closes its validity interval. Defaults keep old JSON files loadable.
-    valid_from: float = Field(default_factory=time.time)
+    valid_from: float = Field(default_factory=_validity_epoch)
     superseded_at: float | None = None
     supersedes: str = ""
     decay_lambda: float = 0.05
@@ -372,7 +386,7 @@ class MemoryStore:
         both need it. Both records share one timestamp so no instant ever sees two
         active facts in the same lineage.
         """
-        now = time.time()
+        now = _validity_epoch()
         old = next((m for m in self.semantic if m.id == old_id), None)
         if old is None and strict:
             raise KeyError(f"Cannot supersede unknown semantic id: {old_id!r}")
