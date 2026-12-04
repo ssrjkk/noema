@@ -87,11 +87,11 @@ def test_log_scanner_reads_every_job_of_the_run():
         "and the check list silently shows no guard"
     )
     runs = " ".join(str(step.get("run", "")) for step in guard["steps"])
-    assert "check_ci_log_hygiene.py --run" in runs, "the guard job must invoke the scanner"
-    assert "actions/runs/" not in runs, (
+    assert "/logs" not in runs, (
         "the run-wide log archive answers 404 until the whole run is over, so the guard "
-        "must fetch per-job logs instead"
+        "must let the script fetch per-job logs instead of a logs URL"
     )
+    assert "check_ci_log_hygiene.py --run" in runs, "the guard job must invoke the scanner"
     assert "actions: read" in yaml.dump(guard.get("permissions")), (
         "the job log endpoints are unreachable without actions:read"
     )
