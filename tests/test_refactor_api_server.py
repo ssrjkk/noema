@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
 import noema.api.server as srv
+from noema._version import __version__
 from noema.billing.quotas import QuotaExceededError
 from noema.context import get_tenant_id
 from noema.core.types import Task, TaskComplexity
@@ -169,7 +170,7 @@ async def test_health_endpoint(monkeypatch):
     )
     result = await srv.health()
     assert result.status == "ok"
-    assert result.version == "1.0.0"
+    assert result.version == __version__
     assert result.db == "ok"
     assert result.workers["workers_busy"] == 1
 

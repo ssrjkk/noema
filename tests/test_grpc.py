@@ -5,6 +5,7 @@ from __future__ import annotations
 import grpc
 import pytest
 
+from noema._version import __version__
 from noema.core.types import Solution, SolutionQuality, ThoughtProcess
 from noema.grpc.client import NoemaGRPCClient
 from noema.grpc.noema_engine_pb2 import (
@@ -68,7 +69,7 @@ async def test_health(client):
     c, _ = client
     result = await c.health()
     assert result["status"] == "ok"
-    assert result["version"] == "1.0.0"
+    assert result["version"] == __version__
 
 
 async def test_think_unary(client):

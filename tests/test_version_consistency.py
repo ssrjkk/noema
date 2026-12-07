@@ -73,3 +73,20 @@ def test_docs_publish_to_pages() -> None:
     assert site_url.group(1) == PAGES_URL, (
         f"mkdocs site_url is {site_url.group(1)}, not the Pages URL"
     )
+
+
+def test_version_reporting_tests_read_the_declared_version() -> None:
+    """A test that pins a version literal fails on every release bump instead of catching drift.
+
+    Three of them asserted that `/health`, `/diagnostics` and gRPC `Health` answered `1.0.0` —
+    a value no released Noema ever had (`noema/__init__.py` said 1.3.0, pyproject said 1.4.1),
+    so they were green only while the app was lying.
+    """
+    for rel in (
+        "tests/test_grpc.py",
+        "tests/test_refactor_api_server.py",
+        "tests/test_diagnostics_main.py",
+    ):
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        assert '"1.0.0"' not in source, f"{rel} pins a version literal again"
+        assert "from noema._version import __version__" in source, f"{rel} never reads _version"
