@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from noema._version import __version__
 from noema.api.server import app
 from noema.core.types import (
     ArchitecturePattern,
@@ -171,7 +172,7 @@ class TestHealth:
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "ok"
-        assert body["version"] == "1.0.0"
+        assert body["version"] == __version__
         assert "uptime_s" in body
         assert body["db"] == "ok"
 

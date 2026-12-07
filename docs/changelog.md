@@ -21,6 +21,23 @@
   атлас. Гвард `tests/test_docs_site.py` берёт опубликованные экраны из `PAGES`, сверяет
   `sitemap.xml` с ним симметрично и проверяет, что ни одна ссылка витрины не ведёт в 404.
 
+### Documentation
+- **Витрина и README пересчитаны по дереву, версия собрана в одном месте.** `noema/_version.py`
+  стал единственным источником версии: `pyproject.toml` (1.4.0), `noema/__init__.py` (1.3.0),
+  `appVersion` Helm-чарта и `/health` держали четыре разных числа, хотя changelog релизует
+  v1.4.1. `/health`, gRPC-`Health`, `noema_info` и OpenAPI теперь отдают одно. `mkdocs.yml`
+  указывает на `https://ssrjkk.github.io/noema` вместо чужого `noema.ai` и датируется 2026
+  годом по `LICENSE`. Публичные статистики пересчитаны по `noema/**/*.py`: 226 файлов (161
+  модуль + 65 `__init__`), 43 668 строк, 36 971 из них код. README больше не обещает
+  `/diagnostics` (роутер смонтирован под `/admin`) и не утверждает, что под `/api/v1` есть всё:
+  зеркалится только core и experiments. `tests/test_version_consistency.py` и
+  `tests/test_docs_truth.py` не дают этим числам снова разъехаться.
+- **Якоря оглавления `usage-guide.md` стали общими для двух рендереров.** Заголовок с « — » или «&»
+  даёт на GitHub `think--generate-a-solution`, а в сборке mkdocs — `think-generate-a-solution`, так
+  что оглавление могло устраивать только один рендерер. В связанных заголовках тире заменено
+  двоеточием, `&` — союзом. `tests/test_doc_anchors.py` проверяет каждую внутреннюю ссылку
+  документации по обоим правилам сразу.
+
 ### Security
 - **MD5 объявлен там, где он и есть — не криптографией.** Пять отпечатков содержимого и ключей
   кэша (`api/cache_headers.py`, `ingestion/loader.py` в двух местах, `modules/caching/kernel.py`,

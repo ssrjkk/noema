@@ -181,7 +181,12 @@ noema serve
 # http://localhost:8000
 ```
 
-All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`).
+Reasoning and ops endpoints answer at root and, mirrored, under `/api/v1` (`/api/v1/think`,
+`/api/v1/health`, `/api/v1/ready`, `/api/v1/features`, `/api/v1/kernels`, `/api/v1/agents`,
+`/api/v1/knowledge/*`, `/api/v1/metrics`, `/api/v1/tasks/active`, `/api/v1/workers/stats`,
+`/api/v1/experiments*`). `/admin/*`, `/grid`, `/webhooks*`, `/tasks/enqueue` and
+`/eval/leaderboard` are mounted at root only — `noema/api/routers/v1.py` mirrors the core
+and experiments routers and nothing else.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -192,7 +197,7 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 | POST | `/tasks/enqueue` | Async task via Redis/arq |
 | POST | `/experiments` | Benchmark matrix as a service |
 | POST | `/webhooks/incident` | Incident → autonomous fix → PR |
-| GET | `/health`, `/ready`, `/diagnostics`, `/features` | Ops endpoints |
+| GET | `/health`, `/ready`, `/admin/diagnostics`, `/features` | Ops endpoints |
 | GET | `/kernels`, `/agents`, `/knowledge/stats`, `/knowledge/search` | Discovery |
 | GET | `/grid` | Live grid fleet state |
 | GET | `/admin/metrics` | Prometheus-style metrics |
@@ -306,8 +311,8 @@ noema/
 | Metric | Value |
 |---|---|
 | **Tests** | 2,782 collected — unit, hypothesis property and pytest-benchmark cases (2,765 passed + 17 skipped on Ubuntu / 3.12) |
-| **Source files** | 225 Python files under `noema/` (160 modules + 65 package `__init__`) |
-| **Lines of code** | 43,463 lines, 36,815 of them code (the rest blank and comments) |
+| **Source files** | 226 Python files under `noema/` (161 modules + 65 package `__init__`) |
+| **Lines of code** | 43,668 lines, 36,971 of them code (the rest blank and comments) |
 | **CI** | Ruff lint + format, encoding/mojibake gate, mypy, bandit + pip-audit, golden eval, merge gate |
 | **Platforms** | Ubuntu + Windows, Python 3.12 + 3.13 + 3.14 |
 | **Encoding** | Unicode mojibake gate — broken strings fail CI |

@@ -16,10 +16,10 @@ Complete reference for using Noema — from first demo to production deployment.
   - [memory — query episodic memory](#memory-query-episodic-memory)
   - [graph — knowledge graph operations](#graph-knowledge-graph-operations)
   - [modules — domain modules](#modules-domain-modules)
-  - [kernels & agents — discovery](#kernels-agents-discovery)
+  - [kernels & agents — discovery](#kernels-and-agents-discovery)
   - [evolve — self-evolution cycle](#evolve-self-evolution-cycle)
   - [grid — distributed federation](#grid-distributed-federation)
-  - [audit — Merkle proof & verification](#audit-merkle-proof-verification)
+  - [audit — Merkle proof & verification](#audit-merkle-proof-and-verification)
   - [health — system checks](#health-system-checks)
   - [train — RLVR datasets and judge calibration](#train-rlvr-datasets-and-judge-calibration)
 - [API Server](#api-server)
@@ -132,7 +132,7 @@ python -m noema <command> --help    # alternative if `noema` is not in PATH
 
 ---
 
-### `think` — generate a solution
+### `think`: generate a solution
 
 The core command. Takes a task title, runs it through the neurosymbolic pipeline (LLM proposal → Z3 verification → AST check → sandbox execution), and returns a structured solution.
 
@@ -181,7 +181,7 @@ noema think "Database schema" --output json
 
 ---
 
-### `pipeline` — run a kernel pipeline
+### `pipeline`: run a kernel pipeline
 
 Pre-configured multi-step workflows that combine kernels and agents.
 
@@ -203,7 +203,7 @@ noema pipeline arch-review --title "Legacy migration"
 
 ---
 
-### `serve` — launch the API server
+### `serve`: launch the API server
 
 ```bash
 noema serve                          # default: 0.0.0.0:8000
@@ -215,7 +215,7 @@ Opens `http://localhost:8000` with all API endpoints. Interactive docs at `/docs
 
 ---
 
-### `knowledge` — search and manage knowledge
+### `knowledge`: search and manage knowledge
 
 ```bash
 # Stats: how many entries, patterns, domain modules
@@ -230,7 +230,7 @@ The knowledge base contains 22 domain modules (auth, database, gateway, graphql,
 
 ---
 
-### `memory` — query episodic memory
+### `memory`: query episodic memory
 
 Noema remembers past solutions, incidents, and decisions.
 
@@ -249,7 +249,7 @@ Memory types: **episodic** (past events), **semantic** (facts), **procedural** (
 
 ---
 
-### `graph` — knowledge graph operations
+### `graph`: knowledge graph operations
 
 ```bash
 # Graph stats (nodes, edges, clusters)
@@ -264,7 +264,7 @@ noema graph compatible --tech "GraphQL"
 
 ---
 
-### `modules` — domain modules
+### `modules`: domain modules
 
 ```bash
 # List all 22 modules
@@ -281,7 +281,7 @@ Each module works independently and can be composed with others.
 
 ---
 
-### `kernels` & `agents` — discovery
+### `kernels` and `agents`: discovery
 
 ```bash
 # List available kernels (Architect, Coder, Security, DevOps, DBA, AI Engineer)
@@ -293,7 +293,7 @@ noema agents
 
 ---
 
-### `evolve` — self-evolution cycle
+### `evolve`: self-evolution cycle
 
 Runs the self-improvement loop: mutates prompts/strategies, validates with tests, applies only if tests pass.
 
@@ -305,7 +305,7 @@ Evolution candidates are applied only when `evolution_test_before_apply` passes.
 
 ---
 
-### `grid` — distributed federation
+### `grid`: distributed federation
 
 Split tasks across multiple Noema nodes.
 
@@ -327,7 +327,7 @@ Without `--peer`, everything runs locally (fallback). Peers communicate via gRPC
 
 ---
 
-### `audit` — Merkle proof & verification
+### `audit`: Merkle proof and verification
 
 Cryptographic audit trail for every task.
 
@@ -344,7 +344,7 @@ noema audit chain --help
 
 ---
 
-### `health` — system checks
+### `health`: system checks
 
 ```bash
 # Run all health checks
@@ -354,7 +354,7 @@ noema health check
 noema health check-llm
 ```
 
-### `train` — RLVR datasets and judge calibration
+### `train`: RLVR datasets and judge calibration
 
 Build preference data from rollouts that were already verified, and measure how honest the judge is.
 

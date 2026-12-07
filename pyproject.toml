@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "noema"
-version = "1.4.0"
+version = "1.4.1"
 description = "Neuro-symbolic code generation with Z3 verification and sandboxed execution."
 readme = "README.md"
 requires-python = ">=3.11"
