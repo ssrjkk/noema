@@ -5,7 +5,7 @@
 У `ssrjkk/noema` уже есть автоматический генератор верифицируемых наград (Verifiable Rewards) и готовые рабочие ядра:
 - `noema/memory/store.py` (трёхуровневая память с HNSW),
 - `noema/experiments/gate.py` (`judge_threshold` merge gate),
-- `noema/routing/model_router.py` (маршрутизация для `core/engine.py` и `chain_of_thought.py`),
+- `noema/routing/model_router.py` (маршрутизация для `core/engine.py` и `noema/core/chain_of_thought.py`),
 - `noema/neurosymbolic/symbolic.py` (Z3 fail-closed),
 - `Docker Sandbox` + `tracing/`.
 

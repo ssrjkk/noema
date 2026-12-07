@@ -380,7 +380,7 @@ labels shows up as one.
 
 ## API Server
 
-All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`).
+The table lists root paths. `/api/v1` mirrors the core and experiments routers only, so reasoning, discovery, health, `/tasks/active` and `/workers/stats` also answer under that prefix; `/admin/*`, `/webhooks*`, `/grid`, `/tasks/enqueue` and `/eval/leaderboard` are mounted at root only.
 
 ### Endpoints
 
@@ -394,27 +394,38 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 | **Tasks** | | |
 | POST | `/tasks/enqueue` | Async task via Redis/arq |
 | GET | `/tasks/active` | List active tasks |
+| GET | `/workers/stats` | Worker pool depth and throughput |
 | **Ops** | | |
 | GET | `/health` | Health check (version, uptime, dependencies) |
 | GET | `/ready` | Readiness gate (for load balancers) |
-| GET | `/diagnostics` | Full system diagnostics |
+| GET | `/health/infra` | Redis/postgres/queue/worker checks |
+| GET | `/metrics` | Prometheus exposition |
 | GET | `/features` | Feature flags |
 | **Discovery** | | |
 | GET | `/kernels` | Available kernels |
 | GET | `/agents` | Available agents |
 | GET | `/knowledge/stats` | Knowledge base stats |
-| POST | `/knowledge/search` | Semantic search |
+| GET | `/knowledge/search` | Semantic search (`?q=`, `top_k=`) |
 | **Admin** | | |
 | GET | `/admin/metrics` | Prometheus-style metrics |
 | GET | `/admin/tasks/history` | Task history |
 | GET | `/admin/diagnostics` | Admin diagnostics |
 | GET | `/admin/audit/proof/{task_id}` | Merkle proof |
 | POST | `/admin/audit/verify` | Verify chain integrity |
+| GET | `/admin/neurosymbolic/stats` | Neurosymbolic graph counters |
+| GET | `/admin/tenants/{tenant_id}/metrics` | Per-tenant metrics |
 | **Webhooks** | | |
 | POST | `/webhooks/incident` | Incident → autonomous fix → PR |
+| POST | `/webhooks/register` | Register a signed webhook |
+| GET | `/webhooks` | List registered webhooks |
+| DELETE | `/webhooks/{webhook_id}` | Unregister a webhook |
 | **Experiments** | | |
 | POST | `/experiments` | Run benchmark matrix |
 | GET | `/experiments` | List experiments |
+| GET | `/experiments/{experiment_id}/runs` | Runs of an experiment |
+| GET | `/experiments/{experiment_id}/runs/{run_id}` | One persisted run |
+| **Eval** | | |
+| GET | `/eval/leaderboard` | Ranked provider/model leaderboard (`?top=`) |
 | **Grid** | | |
 | GET | `/grid` | Live fleet state |
 
@@ -423,7 +434,9 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 Set `NOEMA_API__API_KEY` to enable. Pass via header:
 
 ```bash
-curl -H "X-API-Key: your-secret-key" http://localhost:8000/think ...
+curl -X POST http://localhost:8000/think \
+  -H "X-API-Key: your-secret-key" -H "Content-Type: application/json" \
+  -d '{"title": "Redis lock", "description": "A Redis lock with TTL and fencing token", "complexity": "simple"}'
 ```
 
 Without the key set, auth is disabled (development mode).
@@ -433,7 +446,7 @@ Without the key set, auth is disabled (development mode).
 ```bash
 curl -N -X POST http://localhost:8000/think/stream \
   -H "Content-Type: application/json" \
-  -d '{"title": "Redis lock", "complexity": "simple"}'
+  -d '{"title": "Redis lock", "description": "A Redis lock with TTL and fencing token", "complexity": "simple"}'
 ```
 
 Events: `step_start` → `step_end` → ... → `complete` (with `solution_id`, `quality`, `summary`).
@@ -579,10 +592,14 @@ noema think "E-commerce API with auth, products, orders" \
 # CLI
 python -m noema.experiments.runner experiments/experiments.yaml --out results
 
-# API
+# API — the body is an experiment config (JSON or YAML): meta.name, a non-empty
+# providers[] (provider + models[]) and a non-empty tasks[] (title); see experiments/experiments.yaml.
 curl -X POST http://localhost:8000/experiments \
   -H "Content-Type: application/json" \
-  -d '{"name": "model-comparison", "runs": 3}'
+  -d '{"meta": {"name": "model-comparison"},
+       "providers": [{"provider": "fallback", "models": ["fallback"]}],
+       "tasks": [{"title": "Rate limiter", "description": "Sliding-window limiter with burst"}],
+       "repetitions": 3}'
 ```
 
 Output: `results/<experiment>/<run_id>/results.json` + CSV summaries with per-file token/cost breakdown.
@@ -624,18 +641,18 @@ The engine hasn't finished initializing. Wait a few seconds and retry. Check `/h
 
 ```bash
 pip install -e ".[full]"
-export NOEMA_NS__ENABLED=true
+export NOEMA_NS_ENABLED=true
 ```
 
 Without Z3, solutions skip formal verification (they still go through AST checks and sandbox).
 
 ### Rate limit errors (429)
 
-Default: 60 requests/minute per API key. Adjust:
+Default: 60 requests per 60-second sliding window per API key — the limiter has no
+burst allowance, so raising the window budget is the only lever:
 
 ```bash
-export NOEMA_API__RATE_LIMIT_RPM=120
-export NOEMA_API__RATE_LIMIT_BURST=20
+export NOEMA_API_RATE_LIMIT_RPM=120
 ```
 
 ### Sandbox not available

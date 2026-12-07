@@ -5,6 +5,8 @@
     { "key": "api_key", "value": "", "type": "secret" },
     { "key": "tenant_id", "value": "default", "type": "default" },
     { "key": "task_id", "value": "test-task-001", "type": "default" },
-    { "key": "webhook_id", "value": "", "type": "default" }
+    { "key": "webhook_id", "value": "", "type": "default" },
+    { "key": "experiment_id", "value": "", "type": "default" },
+    { "key": "run_id", "value": "", "type": "default" }
   ]
 }

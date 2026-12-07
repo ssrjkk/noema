@@ -205,7 +205,7 @@ and experiments routers and nothing else.
 ```bash
 curl -X POST http://localhost:8000/think \
   -H "Content-Type: application/json" \
-  -d '{"title": "Event bus on RabbitMQ", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
+  -d '{"title": "Event bus on RabbitMQ", "description": "Fan-out events to consumers over RabbitMQ with acknowledgements", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
 ```
 
 ## Production Setup
@@ -228,7 +228,7 @@ curl -X POST http://localhost:8000/think \
 
 3. **Neurosymbolic verification** — default is disabled
    ```bash
-   export NOEMA_NS__ENABLED=true
+   export NOEMA_NS_ENABLED=true
    pip install -e ".[full]"   # requires Z3
    ```
 

@@ -200,7 +200,7 @@ core- и experiments-роутеры и больше ничего.
 ```bash
 curl -X POST http://localhost:8000/think \
   -H "Content-Type: application/json" \
-  -d '{"title": "Event bus on RabbitMQ", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
+  -d '{"title": "Event bus on RabbitMQ", "description": "Fan-out events to consumers over RabbitMQ with acknowledgements", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
 ```
 
 ## Продакшен-настройка
@@ -223,7 +223,7 @@ curl -X POST http://localhost:8000/think \
 
 3. **Neurosymbolic verification** — по умолчанию выключена
    ```bash
-   export NOEMA_NS__ENABLED=true
+   export NOEMA_NS_ENABLED=true
    pip install -e ".[full]"   # нужен Z3
    ```
 
