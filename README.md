@@ -316,7 +316,6 @@ noema/
 
 - [Usage Guide](docs/usage-guide.md) — complete CLI, API, and library reference with examples
 - [3D Connectome](https://ssrjkk.github.io/noema/) — interactive neural-connectome landing page (static, DEMO SIM mode)
-- [Anatomical Atlas](https://ssrjkk.github.io/noema/atlas.html) ([source](docs/atlas.html)) — engraved paper edition of the same walk
 - [ML/AI Upgrade Plan](docs/noema_ml_ai_upgrade_plan.md) — v2: RLVR, hybrid memory, LinUCB routing, Z3 CEGIS (shipped to `main`)
 - [Whitepaper](docs/WHITEPAPER.md) — vision and design principles
 - [Roadmap](docs/ROADMAP.md) — three phases: Architect → self-healing → multi-node grid

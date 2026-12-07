@@ -13,9 +13,10 @@ import re
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
-PAGES = ("index.html", "atlas.html")
+PAGES = ("index.html",)
 
 _VERSIONED = re.compile(r"/r\d+/|@\d+\.\d+\.\d+")
+PUBLISHED_LOCS = ("https://ssrjkk.github.io/noema/",)
 
 
 def _page(name: str) -> str:
@@ -38,7 +39,7 @@ def test_script_tags_match_markup_of_any_case() -> None:
 
 def test_pinned_scripts_are_cors_enabled() -> None:
     """An integrity attribute on a no-CORS subresource is a hard block, not a warning."""
-    for name in ("index.html", "atlas.html"):
+    for name in PAGES:
         for tag in _script_tags(_page(name)):
             attrs = tag.lower()
             if "integrity=" not in attrs:
@@ -49,7 +50,7 @@ def test_pinned_scripts_are_cors_enabled() -> None:
 def test_pinned_cdns_are_versioned() -> None:
     """A pin is only safe on an immutable URL; an unversioned payload changes under the hash, and
     an immutable one shipped unpinned is a pin waiting to be forgotten."""
-    for name in ("index.html", "atlas.html"):
+    for name in PAGES:
         html = _page(name)
         pinned: list[str] = []
         unpinned: list[str] = []
@@ -89,11 +90,12 @@ def test_redirect_stub_preserves_query_and_fragment() -> None:
 def test_sitemap_lists_published_pages() -> None:
     sitemap = _page("sitemap.xml")
     robots = _page("robots.txt")
-    for loc in (
-        "https://ssrjkk.github.io/noema/",
-        "https://ssrjkk.github.io/noema/atlas.html",
-    ):
+    for loc in PUBLISHED_LOCS:
         assert f"<loc>{loc}</loc>" in sitemap, f"{loc} missing from docs/sitemap.xml"
+    listed = set(re.findall(r"<loc>([^<]+)</loc>", sitemap))
+    assert listed == set(PUBLISHED_LOCS), (
+        f"docs/sitemap.xml advertises {sorted(listed - set(PUBLISHED_LOCS))}"
+    )
     assert "https://ssrjkk.github.io/noema/sitemap.xml" in robots
 
 
@@ -105,3 +107,14 @@ def test_brain_has_a_dependency_free_fallback() -> None:
     assert "fallbackCanvas.hidden = true" in html
     assert "fallbackCanvas.hidden = false" in html
     assert "container.textContent = message" not in html
+
+
+def test_relative_links_resolve() -> None:
+    """A relative link to a file that is not published is a 404 the page never shows you."""
+    for name in PAGES:
+        html = _page(name)
+        for target in re.findall(r'href="([^"]+)"', html, re.IGNORECASE):
+            file = target.split("#")[0].split("?")[0]
+            if not file or file.startswith(("http://", "https://", "mailto:", "data:", "//")):
+                continue
+            assert (DOCS / file).is_file(), f"{name}: link to unpublished docs/{file}"

@@ -310,7 +310,6 @@ noema/
 
 - [Руководство пользователя](docs/usage-guide.md) — полный справочник по CLI, API и библиотеке с примерами
 - [3D-коннектом (витрина)](https://ssrjkk.github.io/noema/) — интерактивная страница нейронного коннектума, корневая страница сайта (статичная, режим DEMO SIM)
-- [Анатомический атлас](https://ssrjkk.github.io/noema/atlas.html) ([исходник](docs/atlas.html)) — бумажная гравюрная версия того же прохождения
 - [План ML/AI-апгрейда](docs/noema_ml_ai_upgrade_plan.md) — v2: RLVR, гибридная память, маршрутизация LinUCB, Z3 CEGIS (слито в `main`)
 - [Whitepaper](docs/WHITEPAPER.md) — видение и дизайн-принципы
 - [Roadmap](docs/ROADMAP.md) — три фазы: Архитектор → Автопеитическое предприятие → Глобальный грид Noema
