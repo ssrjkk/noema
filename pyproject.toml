@@ -14,7 +14,7 @@ authors = [{ name = "Noema" }]
 dependencies = [
     # Core
     "pydantic>=2.14.2",
-    "pydantic-settings>=2.15.0",
+    "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.3",
 
     # Async / HTTP
