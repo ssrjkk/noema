@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOEMA — 3D Neural Connectome Brain &amp; Z3 Verification</title>
-  <meta name="description" content="Noema — нейросимвольный движок: LLM предлагает решение, Z3 доказывает его формально, Docker-песочница валидирует код до PR. 3D-коннектом из 95 000 нейронов — витрина тракта задачи. FastAPI, gRPC-федерация, MCP, 2 782 тест.">
+  <title>Noema — проверка изменений по формальным контрактам</title>
+  <meta name="description" content="Noema проверяет инженерные изменения по формальным контрактам. На сайте — интерактивная 3D-визуализация и симуляция пайплайна; реальные проверки выполняет движок Noema.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="SSRJKK">
   <meta property="og:title" content="NOEMA — 3D Neural Connectome Brain &amp; Z3 Verification">
@@ -255,9 +255,9 @@
         NOEMA // 3D NEURAL CONNECTOME
       </span>
       <span class="hidden lg:inline text-[#334155]" aria-hidden="true">|</span>
-      <span class="hidden lg:inline text-[#94A3B8]">95,000 NEURONS · 135,000 SYNAPSES · 2,782 TESTS</span>
+      <span class="hidden lg:inline text-[#94A3B8]">95 000 ТОЧЕК В 3D-МОДЕЛИ</span>
       <button id="btnCameraSync" class="ctrl-btn py-0.5 px-2 text-[9.5px] active" aria-pressed="true" data-desc="камера следует за скроллом">СКРОЛЛ: СИНХР</button>
-      <span class="hidden sm:inline px-2 py-0.5 rounded bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[#38BDF8] text-[9.5px]">STATIC DEMO</span>
+      <span class="shrink-0 px-1.5 py-0.5 rounded bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[#38BDF8] text-xs">ДЕМО</span>
     </div>
 
     <div class="flex items-center gap-2 sm:gap-3">
@@ -329,7 +329,7 @@ Interactive browser showcase (not live Z3).</pre>
       <div class="flex gap-1.5 mb-2">
         <input id="liveTaskInput" type="text" aria-label="Название демо-задачи" value="Rate-limited FastAPI auth + Z3 quota guard"
           class="w-full px-2 py-1 rounded-md bg-[#0A101D] border border-[#94A3B8]/20 text-[10px] text-[#F4F7FB] focus:outline-none focus:border-[#38BDF8]" />
-        <button id="btnRunLiveThink" class="ctrl-btn active px-2.5 py-1 text-[10px]" aria-label="SIM — запустить демо-анимацию пайплайна">SIM</button>
+        <button id="btnRunLiveThink" class="ctrl-btn active px-2.5 py-1 text-[10px]" aria-label="Запустить симуляцию пайплайна">Демо</button>
       </div>
       <div class="grid grid-cols-2 gap-1.5 text-[9.5px]">
         <div class="p-1.5 rounded bg-[#0A101D]/90 border border-[#94A3B8]/10">
@@ -370,10 +370,13 @@ Interactive browser showcase (not live Z3).</pre>
           LOCUS 00 // NOEMA NEUROSYMBOLIC ENGINE
         </div>
         <h1 class="font-display text-4xl sm:text-[42px] font-bold leading-[1.06] tracking-tight text-[#F4F7FB] mb-3">
-          Инженерный разум <span class="text-[#38BDF8]">Noema</span> из 95,000 нейронов.
+          <span class="text-[#38BDF8]">Noema</span> проверяет изменения по формальным контрактам.
         </h1>
         <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
-          Никаких каркасов — анатомия полушарий, извилин коры, мозжечка и ствола соткана из <strong>95,000 нейронов</strong> и <strong>135,000 синаптических волокон</strong>. Визуализация отражает архитектуру <code>ssrjkk/noema</code>: LLM предлагает решение, <strong>Z3</strong> и <code>static.py</code> проверяют контракты (<em>fail-closed</em>), а <strong>Docker-песочница</strong> валидирует код до создания PR.
+          LLM предлагает изменение. Noema проверяет статические правила и контракты через <strong>Z3</strong>, а тесты запускает в <strong>Docker-песочнице</strong> до создания PR.
+        </p>
+        <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
+          95 000 точек и до 135 000 линий показывают этапы проверки, а не устройство ИИ-модели. Эта страница имитирует работу движка в браузере: кнопки не запускают настоящий Z3.
         </p>
         <div class="grid grid-cols-3 gap-2 mb-4 font-mono-tech text-[10px]">
           <div class="p-2 rounded-lg bg-[#04070D]/90 border border-[#94A3B8]/15">
