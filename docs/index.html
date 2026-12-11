@@ -488,12 +488,12 @@ Interactive browser showcase (not live Z3).</pre>
   </main>
 
   <nav class="bottom-dock flex items-center gap-1.5 px-2.5 py-2 overflow-x-auto max-w-[96vw]" aria-label="Навигация по кластерам мозга">
-    <button class="ctrl-btn active" data-goto-step="0">00. ОБЗОР</button>
-    <button class="ctrl-btn" data-goto-step="1">N-01. СТВОЛ</button>
-    <button class="ctrl-btn" data-goto-step="2">N-02. ВИСОК</button>
-    <button class="ctrl-btn" data-goto-step="3">N-03. ЛОБ</button>
-    <button class="ctrl-btn" data-goto-step="4">N-04. Z3 GATE</button>
-    <button class="ctrl-btn" data-goto-step="5">N-05. МОТОР M1</button>
+    <a class="ctrl-btn active" data-goto-step="0" href="#step-0">00. ОБЗОР</a>
+    <a class="ctrl-btn" data-goto-step="1" href="#step-1">N-01. СТВОЛ</a>
+    <a class="ctrl-btn" data-goto-step="2" href="#step-2">N-02. ВИСОК</a>
+    <a class="ctrl-btn" data-goto-step="3" href="#step-3">N-03. ЛОБ</a>
+    <a class="ctrl-btn" data-goto-step="4" href="#step-4">N-04. Z3 GATE</a>
+    <a class="ctrl-btn" data-goto-step="5" href="#step-5">N-05. МОТОР M1</a>
     <span class="text-[#334155] px-1" aria-hidden="true">|</span>
     <button class="ctrl-btn" id="btnZoomOut" aria-label="Отдалить камеру" title="Отдалить">−</button>
     <button class="ctrl-btn" id="btnZoomIn" aria-label="Приблизить камеру" title="Приблизить">+</button>
@@ -1407,12 +1407,14 @@ Interactive browser showcase (not live Z3).</pre>
 
     document.getElementById('btnInjectUnsat').addEventListener('click', () => { smtState.div = false; updateZ3SandboxUI(); focusNeuronStep(4); });
 
-    DOM.stepButtons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.gotoStep);
+    DOM.stepButtons.forEach(link => {
+      link.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const sec = document.getElementById(`step-${link.dataset.gotoStep}`);
+        if (!sec) return;
+        event.preventDefault();
         setCameraMode('SCROLL_LOCKED');
-        const sec = document.getElementById(`step-${idx}`);
-        if (sec) sec.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+        sec.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       });
     });
 
