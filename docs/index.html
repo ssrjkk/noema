@@ -324,7 +324,7 @@ Interactive browser showcase (not live Z3).</pre>
     <div class="mb-3 p-2.5 bg-[#04070D]/90 rounded-lg border border-[#38BDF8]/25">
       <div class="flex items-center justify-between text-[9.5px] text-[#94A3B8] mb-1.5">
         <span class="text-[#38BDF8] font-semibold">PIPELINE WALKTHROUGH (SIM)</span>
-        <span id="sseStatusBadge" class="text-[#94A3B8]">IDLE</span>
+        <span id="sseStatusBadge" role="status" class="text-[#94A3B8]">IDLE</span>
       </div>
       <div class="flex gap-1.5 mb-2">
         <input id="liveTaskInput" type="text" aria-label="Название демо-задачи" value="Rate-limited FastAPI auth + Z3 quota guard"
@@ -500,7 +500,9 @@ Interactive browser showcase (not live Z3).</pre>
     <button class="ctrl-btn" id="btnResetView" aria-label="Сбросить ракурс" title="Сбросить ракурс">1:1</button>
   </nav>
 
+  <script src="./pipeline-demo.js"></script>
   <script>
+  (() => {
     const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function mulberry32(seed) {
@@ -630,9 +632,9 @@ Interactive browser showcase (not live Z3).</pre>
     }
     if (typeof THREE === 'undefined') {
       showUnavailable(
-        'Three.js не загрузился с CDN — 3D-коннектом недоступен. Текстовое описание ниже работает.'
+        'Three.js не загрузился с CDN — 3D-коннектом недоступен. Текстовое описание и симуляция доступны.'
       );
-      throw new Error('Three.js failed to load from CDN');
+      return;
     }
 
     function createNeuronSpriteTexture() {
@@ -661,12 +663,12 @@ Interactive browser showcase (not live Z3).</pre>
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    } catch (webglError) {
+    } catch {
       // CDN может отдать three.js, а браузер при этом не выдаёт GL-контекст.
       showUnavailable(
-        'WebGL недоступен в этом браузере — 3D-коннектом не отрисовать. Текстовое описание ниже работает.'
+        'WebGL недоступен в этом браузере — 3D-коннектом не отрисовать. Текстовое описание и симуляция доступны.'
       );
-      throw webglError;
+      return;
     }
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -1101,8 +1103,6 @@ Interactive browser showcase (not live Z3).</pre>
       btnToggleStory: document.getElementById('btnToggleStory'),
       btnCameraSync: document.getElementById('btnCameraSync'),
       btnToggleRotate: document.getElementById('btnToggleRotate'),
-      btnToggleInspector: document.getElementById('btnToggleInspector'),
-      inspectorDock: document.getElementById('inspectorDock'),
       hudScaleReadout: document.getElementById('hudScaleReadout'),
       hudFpsReadout: document.getElementById('hudFpsReadout'),
       scrollProgressFill: document.getElementById('scrollProgressFill'),
@@ -1124,12 +1124,6 @@ Interactive browser showcase (not live Z3).</pre>
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       if (btn.dataset.desc) btn.setAttribute('aria-label', label + ' — ' + btn.dataset.desc);
       btn.classList.toggle('active', on);
-    }
-
-    function setInspectorOpen(open) {
-      DOM.inspectorDock.classList.toggle('mobile-open', open);
-      DOM.btnToggleInspector.classList.toggle('active', open);
-      DOM.btnToggleInspector.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
 
     const camTargetPos = new THREE.Vector3(4, 2, 52);
@@ -1395,10 +1389,6 @@ Interactive browser showcase (not live Z3).</pre>
       autoOrbit = !autoOrbit;
       setToggle(DOM.btnToggleRotate, 'ОРБИТА', autoOrbit);
     });
-    DOM.btnToggleInspector.addEventListener('click', () => {
-      setInspectorOpen(!DOM.inspectorDock.classList.contains('mobile-open'));
-    });
-
     document.getElementById('btnTriggerCascade').addEventListener('click', () => {
       corticalWaveProgress = 0.0;
       sparkMeta.forEach((m, i) => { m.t = (i % 20) * 0.02; m.speed = 0.014; });
@@ -1440,31 +1430,11 @@ Interactive browser showcase (not live Z3).</pre>
       updateCameraFromScroll();
     });
 
-    const LIVE_DOM = {
-      btnRun: document.getElementById('btnRunLiveThink'),
-      input: document.getElementById('liveTaskInput'),
-      status: document.getElementById('sseStatusBadge'),
-      routerArm: document.getElementById('mlRouterArm'),
-      mksScore: document.getElementById('mlMksScore'),
-      mctsInfo: document.getElementById('mlMctsInfo'),
-      judgeCalib: document.getElementById('mlJudgeCalib'),
-      eventLog: document.getElementById('sseEventLog')
-    };
-
-    let simRunId = 0;
-
-    function applyConnectomeEvent(ev) {
-      if (!ev || typeof ev !== 'object') return;
+    window.addEventListener('noema:demo-run', ({ detail: running }) => {
+      sparkMeta.forEach(m => { m.speed = running ? 0.012 : 0.0045 + rng() * 0.0045; });
+    });
+    window.addEventListener('noema:demo-stage', ({ detail: ev }) => {
       if (typeof ev.cluster === 'number') { focusNeuronStep(ev.cluster); corticalWaveProgress = 0.0; }
-      if (ev.router_arm) LIVE_DOM.routerArm.textContent = ev.router_arm;
-      if (ev.mks_label) {
-        LIVE_DOM.mksScore.textContent = ev.mks_label;
-        LIVE_DOM.mksScore.className = ev.mks_ok ? 'text-[#34D399] font-semibold' : 'text-[#FB7185] font-semibold';
-      }
-      if (ev.mcts_summary) LIVE_DOM.mctsInfo.textContent = ev.mcts_summary;
-      if (ev.judge_summary) LIVE_DOM.judgeCalib.textContent = ev.judge_summary;
-      if (ev.message) LIVE_DOM.eventLog.textContent = ev.message;
-
       if (ev.z3_status === 'UNSAT') {
         smtState.div = false;
         updateZ3SandboxUI();
@@ -1474,36 +1444,7 @@ Interactive browser showcase (not live Z3).</pre>
         updateZ3SandboxUI();
         if (ev.proof_note) DOM.z3CounterexampleBox.textContent = ev.proof_note;
       }
-    }
-
-    async function runLocalDemoSimulation() {
-      const currentRun = ++simRunId;
-      const taskTitle = (LIVE_DOM.input.value || 'FastAPI service').trim();
-      LIVE_DOM.status.textContent = 'DEMO SIM';
-      LIVE_DOM.status.className = 'text-[#38BDF8]';
-
-      const stages = [
-        { cluster: 1, router_arm: 'sim: local-7b', message: `[DEMO N-01] Simulated route for "${taskTitle.slice(0, 24)}..."` },
-        { cluster: 2, message: '[DEMO N-02] Simulated bi-temporal RRF memory lookup' },
-        { cluster: 3, mcts_summary: 'sim: DAG expand', message: '[DEMO N-03] Simulated ChainOfThought DAG synthesis' },
-        { cluster: 4, z3_status: 'UNSAT', mks_label: 'sim: weak', mks_ok: false, unsat_core: 'sim: divisor=0 counterexample -> refine', message: '[DEMO N-04] Simulated Z3 UNSAT block -> refining patch' },
-        { cluster: 4, z3_status: 'SAT', mks_label: 'sim: pass', mks_ok: true, mcts_summary: 'sim: 1 refine', proof_note: 'Demo Simulation: SAT (not live Z3)\nRun pytest / noema CLI for real verification.', message: '[DEMO N-04] Simulated Z3 SAT after refine loop' },
-        { cluster: 5, judge_summary: 'sim: calibrated', message: '[DEMO N-05] Walkthrough complete (offline browser sim)' }
-      ];
-
-      sparkMeta.forEach(m => { m.speed = 0.012; });
-      for (let i = 0; i < stages.length; i++) {
-        await new Promise(r => setTimeout(r, i === 0 ? 60 : 980));
-        if (currentRun !== simRunId) return;
-        applyConnectomeEvent(stages[i]);
-      }
-      sparkMeta.forEach(m => { m.speed = 0.0045 + rng() * 0.0045; });
-      LIVE_DOM.status.textContent = 'DEMO DONE';
-      LIVE_DOM.status.className = 'text-[#94A3B8]';
-    }
-
-    LIVE_DOM.btnRun.addEventListener('click', runLocalDemoSimulation);
-    LIVE_DOM.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runLocalDemoSimulation(); });
+    });
 
     window.addEventListener('scroll', updateCameraFromScroll, { passive: true });
     window.addEventListener('resize', () => {
@@ -1523,6 +1464,7 @@ Interactive browser showcase (not live Z3).</pre>
       }
       rafId = requestAnimationFrame(animate);
     };
+  })();
   </script>
 </body>
 </html>
