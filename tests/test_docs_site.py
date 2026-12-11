@@ -118,3 +118,14 @@ def test_relative_links_resolve() -> None:
             if not file or file.startswith(("http://", "https://", "mailto:", "data:", "//")):
                 continue
             assert (DOCS / file).is_file(), f"{name}: link to unpublished docs/{file}"
+
+
+def test_pipeline_walkthrough_is_loaded_before_the_webgl_renderer() -> None:
+    """A renderer startup failure must not prevent the text walkthrough from binding."""
+    html = _page("index.html")
+    demo_tag = '<script src="./pipeline-demo.js"></script>'
+    assert demo_tag in html
+    assert html.index(demo_tag) < html.index("new THREE.WebGLRenderer")
+    demo = _page("pipeline-demo.js")
+    assert "new THREE." not in demo and "getContext(" not in demo
+    assert "btnToggleInspector" in demo and "btnRunLiveThink" in demo
