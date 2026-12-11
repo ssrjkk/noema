@@ -596,7 +596,7 @@ class SymbolicEngine:
                 solver.pop()
             checked += 1
 
-        if checked == 0 and solution:
+        if checked == 0:
             logger.warning(
                 "no_solution_variable_matched",
                 solution_keys=list(solution.keys()),
