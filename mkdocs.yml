@@ -1,6 +1,6 @@
 site_name: Noema
 site_description: Production-grade AI reasoning engine
-site_url: https://noema.ai
+site_url: https://ssrjkk.github.io/noema
 repo_url: https://github.com/ssrjkk/noema
 edit_uri: edit/main/docs/
 
@@ -88,4 +88,4 @@ extra:
   version:
     provider: mike
 
-copyright: Copyright &copy; 2024 Noema
+copyright: Copyright &copy; 2026 Noema

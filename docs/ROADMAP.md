@@ -142,7 +142,7 @@ by a shared Redis queue and a gRPC mesh.
       model, in/out tokens, cost, peer, artifact) with bounded memory;
       `per_node()`/`entries_for()`/`audit()` answer "who generated what
       value". The arq worker records every completed `think` job into its
-      ledger (`NOEMA_WORKER_LEDGER` path), and federated delegations are
+      ledger (`NOEMA_WORKER_LEDGER_PATH` path), and federated delegations are
       recorded by the router; `noema arq ledger` audits a node's file.
       Done when: a run produces an auditable ledger of who (which
       node/task) generated what value. Verified by `tests/test_ledger.py`

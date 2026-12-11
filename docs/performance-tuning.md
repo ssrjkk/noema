@@ -45,8 +45,8 @@ A single `/think` spends time in order of typical cost:
 
 ## Observability while tuning
 
-- `GET /metrics` (or sidecar on `NOEMA_METRICS_PORT`, default 9090) exposes
-  `noema_llm_latency_seconds`, `noema_llm_tokens_used_total`, `noema_llm_circuit_state`,
+- `GET /metrics` (or sidecar on `NOEMA_OBS_METRICS_PORT`, default 9090) exposes
+  `noema_llm_request_duration_seconds`, `noema_llm_tokens_total`, `noema_llm_circuit_state`,
   `noema_http_request_duration_seconds`, `noema_worker_*`, `noema_memory_*`.
 - `GET /workers/stats` and `GET /health/infra` give live queue depth.
 - The Locust harness (`tests/locustfile.py`) drives `/think` load with the tags
@@ -66,7 +66,8 @@ A single `/think` spends time in order of typical cost:
 
 ## Scaling out
 
-- Stateless API: run `NOEMA_API__WORKERS`>1 uvicorn processes behind a load balancer.
+- Stateless API: run more uvicorn processes behind a load balancer — the count is a
+  uvicorn flag (`uvicorn noema.api.server:app --workers 4`), not a `NOEMA_*` setting.
 - Distributed queue: more `noema arq worker` processes; the fleet is visible in
   `GET /grid` (heartbeats + draining).
 - PostgreSQL/Redis scale independently; watch `circuit_breaker` recovery windows so

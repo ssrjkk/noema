@@ -29,7 +29,7 @@ pre-commit run --all-files
 | `check-merge-conflict` | Detect unresolved merge markers |
 | `ruff` | Lint + auto-fix |
 | `ruff-format` | Code formatting |
-| `mypy` | Static type checking (strict mode) |
+| `mypy` | Type checking with the `[tool.mypy]` settings (not `--strict`) |
 | `bandit` | Security vulnerability scan |
 
 ## Code Style
@@ -38,7 +38,9 @@ pre-commit run --all-files
 - **Line length**: 100 chars
 - **Formatter**: `ruff format`
 - **Linter**: `ruff check` with rulesets: E, F, W, I, N, UP, B, A, C4, SIM, TCH
-- **Type checker**: `mypy --strict`
+- **Type checker**: `mypy noema/ --ignore-missing-imports --no-error-summary`, configured in
+  `[tool.mypy]` (`check_untyped_defs`, `strict_equality`, `no_implicit_optional`; the
+  `disallow_untyped_*` family stays off, so this is not `--strict`)
 - **Imports**: isort-style (first-party: `noema`)
 - **Docstrings**: Google style
 
@@ -52,7 +54,7 @@ pytest tests/
 pytest --cov=noema tests/
 
 # Specific test file
-pytest tests/test_noema.py -v
+pytest tests/test_engine.py -v
 
 # With asyncio mode (auto by default)
 pytest tests/test_neurosymbolic.py -v
@@ -69,7 +71,7 @@ pytest tests/adversarial/ -v
 GitHub Actions automatically runs on push/PR:
 
 1. **Lint** — ruff check + ruff format
-2. **Type check** — mypy strict mode
+2. **Type check** — mypy against the `[tool.mypy]` configuration
 3. **Test** — pytest with coverage
 4. **Security** — bandit scan
 

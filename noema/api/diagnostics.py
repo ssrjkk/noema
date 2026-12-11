@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from fastapi import APIRouter, Request
 
+from noema._version import __version__
 from noema.config.settings import get_settings
 from noema.db.engine import get_db
 
@@ -98,6 +99,6 @@ async def diagnostics(request: Request) -> dict[str, Any]:
         "healthy": all_ok,
         "uptime_s": uptime_s,
         "checks": checks,
-        "version": "1.0.0",
+        "version": __version__,
         "timestamp": time.time(),
     }

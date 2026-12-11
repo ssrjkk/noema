@@ -327,7 +327,7 @@ class NeurosymbolicSettings(BaseSettings):
         default=False,
         description="Enable Z3-based neurosymbolic verification (the main product feature). "
         "When disabled, the engine uses Chain-of-Thought reasoning only (no formal verification). "
-        "Set NOEMA_NS__ENABLED=true to enable.",
+        "Set NOEMA_NS_ENABLED=true (or NOEMA_NEUROSYMBOLIC__ENABLED=true) to enable.",
     )
     max_refinement_attempts: int = Field(default=3, ge=1, le=10)
     verification_timeout: float = Field(default=5.0, gt=0)

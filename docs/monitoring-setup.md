@@ -19,14 +19,42 @@ Useful series:
 ```
 noema_http_requests_total{method,endpoint,status}
 noema_http_request_duration_seconds
-noema_llm_requests_total / noema_llm_latency_seconds / noema_llm_tokens_used_total
+noema_llm_requests_total / noema_llm_request_duration_seconds / noema_llm_tokens_total
 noema_llm_circuit_state
-noema_worker_tasks_total{status} / noema_worker_queue_depth
+noema_worker_tasks_total{status} / noema_worker_queue_size / noema_worker_active
 noema_memory_*            (episodic/semantic store size, hit rate)
 noema_evolution_patches_total
 noema_module_*            (per-module invocations, failures)
 noema_pr_cost_usd_total   (cost attribution)
 ```
+
+Everything `GET /metrics` declares, taken from the exposition's own `# TYPE` and `# HELP`
+lines. Counter families carry the `_total` suffix; summaries also print a `_created` series per
+label set, which is not listed separately here.
+
+| Family | Type | Declared purpose |
+|--------|------|------------------|
+| `noema_info` | gauge | Noema metadata |
+| `noema_http_requests_total` | counter | Total HTTP requests |
+| `noema_http_request_duration_seconds` | histogram | Request latency in seconds |
+| `noema_http_inflight_requests` | gauge | Currently processing requests |
+| `noema_llm_requests_total` | counter | Total LLM requests |
+| `noema_llm_request_duration_seconds` | histogram | LLM request latency |
+| `noema_llm_tokens_total` | counter | Total LLM tokens consumed |
+| `noema_llm_circuit_state` | gauge | Circuit breaker state (0=closed, 1=open, 2=half_open) |
+| `noema_worker_active` | gauge | Active workers |
+| `noema_worker_queue_size` | gauge | Tasks waiting in queue |
+| `noema_worker_tasks_total` | counter | Total tasks processed |
+| `noema_worker_task_duration_seconds` | histogram | Task processing latency |
+| `noema_memory_episodic_count` | gauge | Episodic memories |
+| `noema_memory_semantic_count` | gauge | Semantic memories |
+| `noema_memory_procedural_count` | gauge | Procedural memories |
+| `noema_knowledge_entries` | gauge | Knowledge base entries |
+| `noema_evolution_patches_total` | counter | Total evolution patches applied |
+| `noema_module_executions_total` | counter | Module executions |
+| `noema_module_execution_duration_seconds` | histogram | Module execution latency |
+| `noema_pr_cost_usd_total` | counter | USD spent generating a pull request, attributed per changed module |
+| `noema_code_cost_per_module` | gauge | Latest generation cost per code module (line-weighted attribution) |
 
 ## Prometheus
 
@@ -71,8 +99,8 @@ Initialized in the API lifespan with structlog, asyncio and logging integrations
 
 ## Reasoning traces (verifiable auditing)
 
-- When neurosymbolic is enabled (`NOEMA_NS__ENABLED=true`), each `think` commits a
-  **self-contained, replayable reasoning trace** to `NOEMA_NS__TRACE_DIR`
+- When neurosymbolic is enabled (`NOEMA_NS_ENABLED=true`), each `think` commits a
+  **self-contained, replayable reasoning trace** to `NOEMA_NS_TRACE_DIR`
   (default `.noema/traces`): task input, per-round hypothesis, AST + Z3 verdicts,
   terminal outcome.
 - Re-audit without any LLM: load the artifact and call `reverify_trace_file()` — it
@@ -97,4 +125,4 @@ Initialized in the API lifespan with structlog, asyncio and logging integrations
 
 - Import `deploy/monitoring/grafana-dashboard.json` into Grafana (datasource =
   Prometheus).
-- `NOEMA_METRICS_PORT` should match the scrape port in `prometheus-config.yml`.
+- `NOEMA_OBS__METRICS_PORT` should match the scrape port in `prometheus-config.yml`.

@@ -32,7 +32,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from noema import __version__
+from noema._version import __version__
 from noema.api.admin import router as admin_router
 from noema.api.auth import APIKeyAuthMiddleware
 from noema.api.cache_headers import CacheControlMiddleware
@@ -447,7 +447,7 @@ async def health() -> HealthResponse:
     noema = _get_noema()
     return HealthResponse(
         status="ok",
-        version="1.0.0",
+        version=__version__,
         uptime_s=round(time.monotonic() - _start_time, 1),
         db="ok",
         llm=settings.llm.provider,

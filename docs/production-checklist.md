@@ -19,7 +19,7 @@ Run through this list before every production deploy of Noema.
 - [ ] `NOEMA_API__WEBHOOK_SECRET` is set; verify inbound webhook HMACs before enabling incident automation.
 - [ ] `NOEMA_API__REQUEST_TIMEOUT_SECONDS` (default 960 s) is above the engine's `think_timeout_seconds` (900 s).
 - [ ] `NOEMA_AUDIT__MERKLE_CHAIN_ENABLED=true` (default) for tamper-evident audit chains.
-- [ ] `NOEMA_NS__ENABLED=true` enables neurosymbolic verification; reasoning traces are committed to `NOEMA_NS__TRACE_DIR` (default `.noema/traces`) for later re-audit.
+- [ ] `NOEMA_NS_ENABLED=true` enables neurosymbolic verification; reasoning traces are committed to `NOEMA_NS_TRACE_DIR` (default `.noema/traces`) for later re-audit.
 - [ ] Secrets are injected via env/`SecretStr`, never committed to the image or repo.
 
 ## Infrastructure
@@ -31,11 +31,11 @@ Run through this list before every production deploy of Noema.
 
 ## Observability
 
-- [ ] Metrics endpoint exposed (`/metrics`, or sidecar on `NOEMA_METRICS_PORT`, default 9090) and scraped by Prometheus.
+- [ ] Metrics endpoint exposed (`/metrics`, or sidecar on `NOEMA_OBS_METRICS_PORT`, default 9090) and scraped by Prometheus.
 - [ ] Prometheus alert rules loaded from `deploy/monitoring/prometheus-rules.yml`; AlertManager receivers configured.
 - [ ] Logs shipped to Loki/ELK; correlation `X-Request-ID` flows from request into structlog context.
 - [ ] Sentry DSN set (`NOEMA_OBS__SENTRY_DSN`) if error tracking is desired.
-- [ ] Reasoning traces committed to `NOEMA_NS__TRACE_DIR` and periodically archived/reverified (see `tests/eval` for the re-audit harness).
+- [ ] Reasoning traces committed to `NOEMA_NS_TRACE_DIR` and periodically archived/reverified (see `tests/eval` for the re-audit harness).
 
 ## Load & correctness
 

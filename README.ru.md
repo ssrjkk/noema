@@ -120,7 +120,8 @@ pip install -e ".[full]"
 pip install -e ".[dev,full,db,grpc,vault]"
 ```
 
-**Python 3.11+** (CI гоняет 3.12 и 3.13; Docker-образ собирается на 3.14).
+**Python 3.11+** объявлен в `pyproject.toml`; CI гоняет 3.12, 3.13 и 3.14 на Ubuntu и
+Windows, Docker-образ собирается на 3.14.
 
 **LLM-провайдеры:** `openai`, `anthropic`, `ollama` + встроенный **fallback-провайдер** (работает без ключей — для демо и CI).
 
@@ -175,7 +176,12 @@ noema serve
 # http://localhost:8000
 ```
 
-Все эндпоинты доступны в корне (`/think`) и под версионированным префиксом (`/api/v1/think`).
+Рассужение и ops-эндпоинты отвечают в корне и зеркально под `/api/v1` (`/api/v1/think`,
+`/api/v1/health`, `/api/v1/ready`, `/api/v1/features`, `/api/v1/kernels`, `/api/v1/agents`,
+`/api/v1/knowledge/*`, `/api/v1/metrics`, `/api/v1/tasks/active`, `/api/v1/workers/stats`,
+`/api/v1/experiments*`). `/admin/*`, `/grid`, `/webhooks*`, `/tasks/enqueue` и
+`/eval/leaderboard` смонтированы только в корне: `noema/api/routers/v1.py` зеркалит
+core- и experiments-роутеры и больше ничего.
 
 | Метод | Эндпоинт | Назначение |
 |---|---|---|
@@ -186,7 +192,7 @@ noema serve
 | POST | `/tasks/enqueue` | Асинхронная задача через Redis/arq |
 | POST | `/experiments` | Бенчмарк-матрица как сервис |
 | POST | `/webhooks/incident` | Инцидент → автономный фикс → PR |
-| GET | `/health`, `/ready`, `/diagnostics`, `/features` | Ops |
+| GET | `/health`, `/ready`, `/admin/diagnostics`, `/features` | Ops |
 | GET | `/kernels`, `/agents`, `/knowledge/stats`, `/knowledge/search` | Разведка |
 | GET | `/grid` | Живое состояние грида |
 | GET | `/admin/metrics` | Prometheus-метрики |
@@ -194,7 +200,7 @@ noema serve
 ```bash
 curl -X POST http://localhost:8000/think \
   -H "Content-Type: application/json" \
-  -d '{"title": "Event bus on RabbitMQ", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
+  -d '{"title": "Event bus on RabbitMQ", "description": "Fan-out events to consumers over RabbitMQ with acknowledgements", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
 ```
 
 ## Продакшен-настройка
@@ -217,7 +223,7 @@ curl -X POST http://localhost:8000/think \
 
 3. **Neurosymbolic verification** — по умолчанию выключена
    ```bash
-   export NOEMA_NS__ENABLED=true
+   export NOEMA_NS_ENABLED=true
    pip install -e ".[full]"   # нужен Z3
    ```
 
@@ -300,8 +306,8 @@ noema/
 | Метрика | Значение |
 |---|---|
 | **Тесты** | 2 782 собрано (2 765 passed + 17 skipped на Ubuntu / 3.12; pytest + hypothesis + pytest-benchmark) |
-| **Исходные файлы** | 225 Python-файлов в `noema/` (160 модулей + 65 `__init__`) |
-| **Строки кода** | 43 463 всего, 36 815 — код (остальное пустые и комментарии) |
+| **Исходные файлы** | 226 Python-файлов в `noema/` (161 модуль + 65 `__init__`) |
+| **Строки кода** | 43 668 всего, 36 971 — код (остальное пустые и комментарии) |
 | **CI** | Ruff lint + format, mypy, bandit, safety, pip-audit |
 | **Платформы** | Ubuntu + Windows, Python 3.12 + 3.13 + 3.14 |
 | **Кодировка** | Mojibake-гейт — сломанные юникод-строки не проходят CI |

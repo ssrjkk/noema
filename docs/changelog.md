@@ -21,6 +21,61 @@
   атлас. Гвард `tests/test_docs_site.py` берёт опубликованные экраны из `PAGES`, сверяет
   `sitemap.xml` с ним симметрично и проверяет, что ни одна ссылка витрины не ведёт в 404.
 
+### Documentation
+- **Документация сверена с работающим приложением, а не с памятью о нём.** Замеры взяты из
+  самого дерева и из живого `TestClient`: 52 операции OpenAPI (33 в корне и 19 зеркал под
+  `/api/v1`), 21 семейство метрик в `# TYPE`/`# HELP` exposition'а, 199 имён переменных,
+  которые действительно читает `noema/config/settings.py`. Расхождения считались в обе
+  стороны — и «обещано того, чего нет», и «есть, а в доках молчит»:
+  `docs/usage-guide.md` перечислял 23 эндпоинта вместо 33, `docs/configuration.md` — 80
+  переменных вместо 107, `deploy/postman/Noema.postman_collection.json` содержал 23 запроса
+  при 33 смонтированных операциях, а вендоренный `deploy/postman/noema-openapi.yaml` объявлял
+  23 операции и версию `1.1.0`, когда приложение отвечает `1.4.1`.
+- **Примеры в доках перестали быть нерабочими.** `curl` для `POST /think` в `README.md`,
+  `README.ru.md` и `docs/usage-guide.md` не передавал обязательный `description`, то есть на
+  копипасте давал 422; в `docs/usage-guide.md` та же строка содержала литеральный `\n`
+  вместо переноса продолжения. Тело `POST /experiments` (`{"name": ..., "runs": 3}`)
+  отвергался `noema.experiments.runner.parse_experiment` на `missing 'meta.name'`.
+  `docs/api-examples.md` утверждал, что `POST /think/detail` возвращает «то же самое плюс
+  поля» и советует передать `{"detail": true}` — поля `detail` в `TaskRequest` нет, а ответ
+  это отдельная модель `SolutionDetailResponse` (13 полей, без плоских `stack_summary`,
+  `code_blocks_count`, `thought_steps`, `duration_ms`); тот же файл читал
+  `r.json()["solution"]["summary"]`, хотя обёртки `solution` в ответе нет. Комментарий
+  «same id you passed above» у `DELETE /think/<task_id>` вёл к id, который пример выше не
+  передавал: `task_id` берётся из ответа create-запроса.
+- **Фантомные имена метрик и переменных вычищены.** `docs/monitoring-setup.md` ссылался на
+  `noema_llm_latency_seconds`, `noema_llm_tokens_used_total` и `noema_worker_queue_depth` —
+  экспортер таких не печатает; исправлено на `noema_llm_request_duration_seconds`,
+  `noema_llm_tokens_total`, `noema_worker_queue_size`. Две формы `NOEMA_NS__ENABLED` и
+  `NOEMA_METRICS_PORT` проверены эмпирически: первая не совпадает ни с одним полем корня
+  (`ns` есть префикс под-модели, но не её ключ), вторая вообще ничего не читает — молча.
+  В `docs/architecture.md` путь `noema/core/noema.py` исправлен на `noema/core/engine.py`,
+  в `docs/contributing.md` убрано утверждение, что mypy запускается в `--strict`.
+- **Добавлено шесть гвардов на 14 проверок**: `tests/test_api_docs.py` (эндпоинты доков против
+  OpenAPI в обе стороны), `tests/test_postman_artifacts.py` (коллекция, вендоренный OpenAPI и
+  его версия против приложения), `tests/test_config_env_docs.py` (каждая задокументированная
+  переменная действительно читается, и каждое поле `settings.py` задокументировано),
+  `tests/test_doc_code_paths.py` (ссылки на файлы и номера строк в markdown существуют),
+  `tests/test_metrics_docs.py` (имена серий против exposition'а, плюс инвентарь полон),
+  `tests/test_api_examples_schema.py` (тела `curl` против моделей запроса, тела экспериментов
+  против `parse_experiment`, поля ответов против схемы). Каждый доказан мутацией: в файл
+  вносилась соответствующая ложь, проверка краснела, после отката — зеленеет.
+- **Витрина и README пересчитаны по дереву, версия собрана в одном месте.** `noema/_version.py`
+  стал единственным источником версии: `pyproject.toml` (1.4.0), `noema/__init__.py` (1.3.0),
+  `appVersion` Helm-чарта и `/health` держали четыре разных числа, хотя changelog релизует
+  v1.4.1. `/health`, gRPC-`Health`, `noema_info` и OpenAPI теперь отдают одно. `mkdocs.yml`
+  указывает на `https://ssrjkk.github.io/noema` вместо чужого `noema.ai` и датируется 2026
+  годом по `LICENSE`. Публичные статистики пересчитаны по `noema/**/*.py`: 226 файлов (161
+  модуль + 65 `__init__`), 43 668 строк, 36 971 из них код. README больше не обещает
+  `/diagnostics` (роутер смонтирован под `/admin`) и не утверждает, что под `/api/v1` есть всё:
+  зеркалится только core и experiments. `tests/test_version_consistency.py` и
+  `tests/test_docs_truth.py` не дают этим числам снова разъехаться.
+- **Якоря оглавления `usage-guide.md` стали общими для двух рендереров.** Заголовок с « — » или «&»
+  даёт на GitHub `think--generate-a-solution`, а в сборке mkdocs — `think-generate-a-solution`, так
+  что оглавление могло устраивать только один рендерер. В связанных заголовках тире заменено
+  двоеточием, `&` — союзом. `tests/test_doc_anchors.py` проверяет каждую внутреннюю ссылку
+  документации по обоим правилам сразу.
+
 ### Security
 - **MD5 объявлен там, где он и есть — не криптографией.** Пять отпечатков содержимого и ключей
   кэша (`api/cache_headers.py`, `ingestion/loader.py` в двух местах, `modules/caching/kernel.py`,

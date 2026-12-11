@@ -16,10 +16,10 @@ Complete reference for using Noema — from first demo to production deployment.
   - [memory — query episodic memory](#memory-query-episodic-memory)
   - [graph — knowledge graph operations](#graph-knowledge-graph-operations)
   - [modules — domain modules](#modules-domain-modules)
-  - [kernels & agents — discovery](#kernels-agents-discovery)
+  - [kernels & agents — discovery](#kernels-and-agents-discovery)
   - [evolve — self-evolution cycle](#evolve-self-evolution-cycle)
   - [grid — distributed federation](#grid-distributed-federation)
-  - [audit — Merkle proof & verification](#audit-merkle-proof-verification)
+  - [audit — Merkle proof & verification](#audit-merkle-proof-and-verification)
   - [health — system checks](#health-system-checks)
   - [train — RLVR datasets and judge calibration](#train-rlvr-datasets-and-judge-calibration)
 - [API Server](#api-server)
@@ -132,7 +132,7 @@ python -m noema <command> --help    # alternative if `noema` is not in PATH
 
 ---
 
-### `think` — generate a solution
+### `think`: generate a solution
 
 The core command. Takes a task title, runs it through the neurosymbolic pipeline (LLM proposal → Z3 verification → AST check → sandbox execution), and returns a structured solution.
 
@@ -181,7 +181,7 @@ noema think "Database schema" --output json
 
 ---
 
-### `pipeline` — run a kernel pipeline
+### `pipeline`: run a kernel pipeline
 
 Pre-configured multi-step workflows that combine kernels and agents.
 
@@ -203,7 +203,7 @@ noema pipeline arch-review --title "Legacy migration"
 
 ---
 
-### `serve` — launch the API server
+### `serve`: launch the API server
 
 ```bash
 noema serve                          # default: 0.0.0.0:8000
@@ -215,7 +215,7 @@ Opens `http://localhost:8000` with all API endpoints. Interactive docs at `/docs
 
 ---
 
-### `knowledge` — search and manage knowledge
+### `knowledge`: search and manage knowledge
 
 ```bash
 # Stats: how many entries, patterns, domain modules
@@ -230,7 +230,7 @@ The knowledge base contains 22 domain modules (auth, database, gateway, graphql,
 
 ---
 
-### `memory` — query episodic memory
+### `memory`: query episodic memory
 
 Noema remembers past solutions, incidents, and decisions.
 
@@ -249,7 +249,7 @@ Memory types: **episodic** (past events), **semantic** (facts), **procedural** (
 
 ---
 
-### `graph` — knowledge graph operations
+### `graph`: knowledge graph operations
 
 ```bash
 # Graph stats (nodes, edges, clusters)
@@ -264,7 +264,7 @@ noema graph compatible --tech "GraphQL"
 
 ---
 
-### `modules` — domain modules
+### `modules`: domain modules
 
 ```bash
 # List all 22 modules
@@ -281,7 +281,7 @@ Each module works independently and can be composed with others.
 
 ---
 
-### `kernels` & `agents` — discovery
+### `kernels` and `agents`: discovery
 
 ```bash
 # List available kernels (Architect, Coder, Security, DevOps, DBA, AI Engineer)
@@ -293,7 +293,7 @@ noema agents
 
 ---
 
-### `evolve` — self-evolution cycle
+### `evolve`: self-evolution cycle
 
 Runs the self-improvement loop: mutates prompts/strategies, validates with tests, applies only if tests pass.
 
@@ -305,7 +305,7 @@ Evolution candidates are applied only when `evolution_test_before_apply` passes.
 
 ---
 
-### `grid` — distributed federation
+### `grid`: distributed federation
 
 Split tasks across multiple Noema nodes.
 
@@ -327,7 +327,7 @@ Without `--peer`, everything runs locally (fallback). Peers communicate via gRPC
 
 ---
 
-### `audit` — Merkle proof & verification
+### `audit`: Merkle proof and verification
 
 Cryptographic audit trail for every task.
 
@@ -344,7 +344,7 @@ noema audit chain --help
 
 ---
 
-### `health` — system checks
+### `health`: system checks
 
 ```bash
 # Run all health checks
@@ -354,7 +354,7 @@ noema health check
 noema health check-llm
 ```
 
-### `train` — RLVR datasets and judge calibration
+### `train`: RLVR datasets and judge calibration
 
 Build preference data from rollouts that were already verified, and measure how honest the judge is.
 
@@ -380,7 +380,7 @@ labels shows up as one.
 
 ## API Server
 
-All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`).
+The table lists root paths. `/api/v1` mirrors the core and experiments routers only, so reasoning, discovery, health, `/tasks/active` and `/workers/stats` also answer under that prefix; `/admin/*`, `/webhooks*`, `/grid`, `/tasks/enqueue` and `/eval/leaderboard` are mounted at root only.
 
 ### Endpoints
 
@@ -394,27 +394,38 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 | **Tasks** | | |
 | POST | `/tasks/enqueue` | Async task via Redis/arq |
 | GET | `/tasks/active` | List active tasks |
+| GET | `/workers/stats` | Worker pool depth and throughput |
 | **Ops** | | |
 | GET | `/health` | Health check (version, uptime, dependencies) |
 | GET | `/ready` | Readiness gate (for load balancers) |
-| GET | `/diagnostics` | Full system diagnostics |
+| GET | `/health/infra` | Redis/postgres/queue/worker checks |
+| GET | `/metrics` | Prometheus exposition |
 | GET | `/features` | Feature flags |
 | **Discovery** | | |
 | GET | `/kernels` | Available kernels |
 | GET | `/agents` | Available agents |
 | GET | `/knowledge/stats` | Knowledge base stats |
-| POST | `/knowledge/search` | Semantic search |
+| GET | `/knowledge/search` | Semantic search (`?q=`, `top_k=`) |
 | **Admin** | | |
 | GET | `/admin/metrics` | Prometheus-style metrics |
 | GET | `/admin/tasks/history` | Task history |
 | GET | `/admin/diagnostics` | Admin diagnostics |
 | GET | `/admin/audit/proof/{task_id}` | Merkle proof |
 | POST | `/admin/audit/verify` | Verify chain integrity |
+| GET | `/admin/neurosymbolic/stats` | Neurosymbolic graph counters |
+| GET | `/admin/tenants/{tenant_id}/metrics` | Per-tenant metrics |
 | **Webhooks** | | |
 | POST | `/webhooks/incident` | Incident → autonomous fix → PR |
+| POST | `/webhooks/register` | Register a signed webhook |
+| GET | `/webhooks` | List registered webhooks |
+| DELETE | `/webhooks/{webhook_id}` | Unregister a webhook |
 | **Experiments** | | |
 | POST | `/experiments` | Run benchmark matrix |
 | GET | `/experiments` | List experiments |
+| GET | `/experiments/{experiment_id}/runs` | Runs of an experiment |
+| GET | `/experiments/{experiment_id}/runs/{run_id}` | One persisted run |
+| **Eval** | | |
+| GET | `/eval/leaderboard` | Ranked provider/model leaderboard (`?top=`) |
 | **Grid** | | |
 | GET | `/grid` | Live fleet state |
 
@@ -423,7 +434,9 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 Set `NOEMA_API__API_KEY` to enable. Pass via header:
 
 ```bash
-curl -H "X-API-Key: your-secret-key" http://localhost:8000/think ...
+curl -X POST http://localhost:8000/think \
+  -H "X-API-Key: your-secret-key" -H "Content-Type: application/json" \
+  -d '{"title": "Redis lock", "description": "A Redis lock with TTL and fencing token", "complexity": "simple"}'
 ```
 
 Without the key set, auth is disabled (development mode).
@@ -433,7 +446,7 @@ Without the key set, auth is disabled (development mode).
 ```bash
 curl -N -X POST http://localhost:8000/think/stream \
   -H "Content-Type: application/json" \
-  -d '{"title": "Redis lock", "complexity": "simple"}'
+  -d '{"title": "Redis lock", "description": "A Redis lock with TTL and fencing token", "complexity": "simple"}'
 ```
 
 Events: `step_start` → `step_end` → ... → `complete` (with `solution_id`, `quality`, `summary`).
@@ -579,10 +592,14 @@ noema think "E-commerce API with auth, products, orders" \
 # CLI
 python -m noema.experiments.runner experiments/experiments.yaml --out results
 
-# API
+# API — the body is an experiment config (JSON or YAML): meta.name, a non-empty
+# providers[] (provider + models[]) and a non-empty tasks[] (title); see experiments/experiments.yaml.
 curl -X POST http://localhost:8000/experiments \
   -H "Content-Type: application/json" \
-  -d '{"name": "model-comparison", "runs": 3}'
+  -d '{"meta": {"name": "model-comparison"},
+       "providers": [{"provider": "fallback", "models": ["fallback"]}],
+       "tasks": [{"title": "Rate limiter", "description": "Sliding-window limiter with burst"}],
+       "repetitions": 3}'
 ```
 
 Output: `results/<experiment>/<run_id>/results.json` + CSV summaries with per-file token/cost breakdown.
@@ -624,18 +641,18 @@ The engine hasn't finished initializing. Wait a few seconds and retry. Check `/h
 
 ```bash
 pip install -e ".[full]"
-export NOEMA_NS__ENABLED=true
+export NOEMA_NS_ENABLED=true
 ```
 
 Without Z3, solutions skip formal verification (they still go through AST checks and sandbox).
 
 ### Rate limit errors (429)
 
-Default: 60 requests/minute per API key. Adjust:
+Default: 60 requests per 60-second sliding window per API key — the limiter has no
+burst allowance, so raising the window budget is the only lever:
 
 ```bash
-export NOEMA_API__RATE_LIMIT_RPM=120
-export NOEMA_API__RATE_LIMIT_BURST=20
+export NOEMA_API_RATE_LIMIT_RPM=120
 ```
 
 ### Sandbox not available

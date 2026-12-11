@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Noema API
   description: Production-grade AI reasoning engine
-  version: "1.1.0"
+  version: "1.4.1"
   contact:
     name: Noema
 
@@ -368,6 +368,22 @@ paths:
               schema:
                 type: object
 
+  /metrics:
+    get:
+      tags: [Health & Ops]
+      summary: Prometheus metrics
+      description: |
+        Prometheus exposition in text/plain. This is a scrape target, so the
+        body is not JSON even though every other endpoint returns JSON.
+      operationId: metrics
+      responses:
+        "200":
+          description: Metrics in Prometheus text format
+          content:
+            text/plain:
+              schema:
+                type: string
+
   # ── Reasoning ──────────────────────────────────────────────────
   /think:
     post:
@@ -480,6 +496,50 @@ paths:
                     type: array
                     items:
                       type: string
+
+  /tasks/enqueue:
+    post:
+      tags: [Reasoning]
+      summary: Enqueue a think task
+      description: |
+        Pushes the task onto the arq queue for a worker to run. Mounted at root
+        only — /api/v1/tasks/enqueue does not exist. 503 when Redis is down.
+      operationId: tasksEnqueue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                  default: ""
+                complexity:
+                  type: string
+                  default: moderate
+                tags:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Queued job handle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id:
+                    type: string
+                    nullable: true
+                  status:
+                    type: string
+        "503":
+          description: Redis unavailable, nothing was queued
 
   # ── Knowledge ──────────────────────────────────────────────────
   /knowledge/stats:
@@ -779,6 +839,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
 
+  /admin/diagnostics:
+    get:
+      tags: [Admin]
+      summary: Admin diagnostics
+      description: |
+        Dependency and runtime snapshot (redis, postgres, queue depth, engine
+        state). Returns 503 with application/problem+json while the service is
+        still starting.
+      operationId: adminDiagnostics
+      responses:
+        "200":
+          description: Diagnostics snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+        "503":
+          description: Service still starting
+
   # ── Features & Webhooks ────────────────────────────────────────
   /features:
     get:
@@ -866,6 +945,50 @@ paths:
                     timeout:
                       type: number
 
+  /webhooks/incident:
+    post:
+      tags: [Features & Webhooks]
+      summary: Consume an incident
+      description: |
+        Sentry-style incident that starts the incident-to-PR loop. The body is
+        HMAC-checked before anything runs: X-Noema-Signature must be
+        sha256=<hmac_sha256(api.webhook_secret, raw body)>. Fail-closed — with
+        no webhook secret configured every request is rejected with 401.
+      operationId: webhooksIncident
+      parameters:
+        - name: x-noema-signature
+          in: header
+          required: false
+          schema:
+            type: string
+          description: sha256=<hex> HMAC over the raw request body
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  default: incident
+                payload:
+                  type: object
+      responses:
+        "200":
+          description: Queued job, or the inline incident-to-PR result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  job_id:
+                    type: string
+        "401":
+          description: Missing/invalid signature, or no webhook secret configured
+
   # ── Kernels & Agents ───────────────────────────────────────────
   /kernels:
     get:
@@ -910,3 +1033,200 @@ paths:
                       type: string
                     expertise:
                       type: string
+
+  # ── Experiments & Eval ─────────────────────────────────────────
+  /experiments:
+    post:
+      tags: [Experiments & Eval]
+      summary: Run an experiment matrix
+      description: |
+        Body is the experiment config as JSON or YAML, the same shape as
+        experiments/experiments.yaml: meta.name, a non-empty providers list
+        (each with provider and models), a non-empty tasks list (each with a
+        title) and repetitions. Artifacts land under NOEMA_RESULTS_DIR.
+      operationId: experimentsRun
+      parameters:
+        - name: run_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional explicit run directory name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Completed run and where its artifacts are
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  experiment_id:
+                    type: string
+                  run_id:
+                    type: string
+                  status:
+                    type: string
+                  out_dir:
+                    type: string
+                  results_dir:
+                    type: string
+                  n_records:
+                    type: integer
+                  generated_at:
+                    type: string
+                  summary:
+                    type: object
+        "400":
+          description: Config rejected by validation
+    get:
+      tags: [Experiments & Eval]
+      summary: List experiments
+      description: Experiments persisted under the server artifacts root.
+      operationId: experimentsList
+      responses:
+        "200":
+          description: Experiment summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    experiment_id:
+                      type: string
+                    n_runs:
+                      type: integer
+                    runs:
+                      type: array
+                      items:
+                        type: string
+
+  /experiments/{experiment_id}/runs:
+    get:
+      tags: [Experiments & Eval]
+      summary: List runs of an experiment
+      description: |
+        Each run is merged with its summary.json. Ids are matched against the
+        directories that already exist; anything else is 404.
+      operationId: experimentsRuns
+      parameters:
+        - name: experiment_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Runs with their summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        "404":
+          description: Unknown experiment id
+
+  /experiments/{experiment_id}/runs/{run_id}:
+    get:
+      tags: [Experiments & Eval]
+      summary: Fetch one persisted run
+      description: Returns the run's records and summary from disk.
+      operationId: experimentsRunDetail
+      parameters:
+        - name: experiment_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Records plus summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  experiment_id:
+                    type: string
+                  run_id:
+                    type: string
+                  records:
+                    type: array
+                    items:
+                      type: object
+                  summary:
+                    type: object
+        "404":
+          description: Unknown experiment or run id
+
+  /eval/leaderboard:
+    get:
+      tags: [Experiments & Eval]
+      summary: Ranked leaderboard
+      description: |
+        Ranks provider/model pairs across every persisted run summary, so a
+        dashboard can read it without re-executing anything.
+      operationId: evalLeaderboard
+      parameters:
+        - name: top
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 20
+          description: Max ranked entries
+      responses:
+        "200":
+          description: Leaderboard rows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                  leaderboard:
+                    type: array
+                    items:
+                      type: object
+
+  # ── Grid ───────────────────────────────────────────────────────
+  /grid:
+    get:
+      tags: [Grid]
+      summary: Live fleet state
+      description: |
+        Node health, heartbeats and draining status. Reports
+        error=snapshot_unavailable when no worker heartbeat has been written.
+      operationId: gridState
+      responses:
+        "200":
+          description: Fleet snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at:
+                    type: number
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                  totals:
+                    type: object
