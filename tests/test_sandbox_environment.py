@@ -51,7 +51,19 @@ def local_env(config: SandboxConfig) -> LocalEnvironment:
 
 
 @pytest.fixture()
-def docker_env(config: SandboxConfig) -> DockerEnvironment:
+def docker_env(config: SandboxConfig, monkeypatch) -> DockerEnvironment:
+    # Stage tests use mocked process objects; stream and Docker-removal behavior
+    # are tested separately with the shared process helper.
+    async def collect(proc):
+        return await proc.communicate()
+
+    async def stop(proc, name):
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+    monkeypatch.setattr("noema.sandbox.environment.collect_output", collect)
+    monkeypatch.setattr("noema.sandbox.environment.stop_docker_container", stop)
     return DockerEnvironment(config)
 
 
@@ -1273,3 +1285,38 @@ class TestDockerRunTests:
         with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
             result = await docker_env.run_tests(result, files)
         assert result.tests_passed == 1
+
+
+async def test_run_code_uses_resolved_root_for_nested_paths(docker_env, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    files = [_py_file(path="nested/main.py")]
+    result = _make_result(files)
+    proc = AsyncMock()
+    proc.communicate = AsyncMock(return_value=(b"ok", b""))
+    proc.returncode = 0
+    with (
+        patch("tempfile.mkdtemp", return_value=str(work / ".." / "work")),
+        patch("asyncio.create_subprocess_exec", return_value=proc) as spawn,
+    ):
+        result = await docker_env.run_code(result, files)
+    assert result.files[0].run_passed
+    assert "/sandbox/nested/main.py" in spawn.call_args.args
+
+
+async def test_docker_validation_output_limit_requests_cleanup(docker_env, monkeypatch):
+    from noema.sandbox.process import OutputLimitExceededError
+
+    files = [_py_file()]
+    proc = AsyncMock()
+    proc.returncode = None
+    stop = AsyncMock()
+    monkeypatch.setattr(
+        "noema.sandbox.environment.collect_output", AsyncMock(side_effect=OutputLimitExceededError)
+    )
+    monkeypatch.setattr("noema.sandbox.environment.stop_docker_container", stop)
+    with patch("asyncio.create_subprocess_exec", return_value=proc) as spawn:
+        result = await docker_env.run_code(_make_result(files), files)
+    assert not result.files[0].run_passed
+    argv = spawn.call_args.args
+    stop.assert_awaited_once_with(proc, argv[argv.index("--name") + 1])

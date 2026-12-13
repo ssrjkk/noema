@@ -12,14 +12,11 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from noema.config.settings import get_settings
 from noema.logging import get_logger
-from noema.sandbox.process import OutputLimitExceededError, collect_output
-
-if TYPE_CHECKING:
-    from asyncio.subprocess import Process
+from noema.sandbox.process import OutputLimitExceededError, collect_output, stop_docker_container
 
 log = get_logger(__name__)
 
@@ -290,40 +287,6 @@ _emit(output)
                     return parsed
         return None
 
-    async def _stop_container(self, proc: Process, name: str) -> None:
-        """Reap the CLI and explicitly request removal of its named container."""
-        with contextlib.suppress(ProcessLookupError):
-            if proc.returncode is None:
-                proc.kill()
-        try:
-            async with asyncio.timeout(5):
-                # The process was killed; drain only residual pipe data.
-                await proc.communicate()
-        except (OSError, TimeoutError):
-            log.warning("sandbox_cli_cleanup_incomplete", container=name)
-
-        try:
-            cleanup = await asyncio.create_subprocess_exec(
-                "docker",
-                "rm",
-                "-f",
-                name,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            try:
-                async with asyncio.timeout(10):
-                    if await cleanup.wait() != 0:
-                        log.warning("sandbox_container_removal_not_confirmed", container=name)
-            finally:
-                if cleanup.returncode is None:
-                    with contextlib.suppress(ProcessLookupError):
-                        cleanup.kill()
-                    async with asyncio.timeout(5):
-                        await cleanup.wait()
-        except (OSError, TimeoutError):
-            log.warning("sandbox_container_removal_not_confirmed", container=name)
-
     async def _run_container(
         self,
         plugin_dir: Path,
@@ -408,7 +371,7 @@ _emit(output)
                 return SandboxResult(success=False, error="Sandbox output limit exceeded")
             finally:
                 if not completed:
-                    await self._stop_container(proc, name)
+                    await stop_docker_container(proc, name)
 
             # Parse output
             output_data = self._read_result(plugin_dir, stdout)

@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from noema.logging import get_logger
+from noema.sandbox.process import collect_output, stop_docker_container
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
@@ -545,13 +547,17 @@ class DockerEnvironment(Environment):
                     # container path must be relative to the mount root, not
                     # just the basename: /sandbox/gate.py does not exist for a
                     # file staged at noema/experiments/gate.py.
-                    container_path = file_path.relative_to(tmp_dir.resolve()).as_posix()
+                    container_path = file_path.relative_to(tmp_dir).as_posix()
                     proc: Process | None = None
+                    name = f"noema-validation-{uuid.uuid4().hex}"
+                    completed = False
                     try:
                         proc = await asyncio.create_subprocess_exec(
                             "docker",
                             "run",
                             *self.docker_run_flags(),
+                            "--name",
+                            name,
                             "-v",
                             f"{tmp_dir}:/sandbox:ro",
                             "-w",
@@ -565,7 +571,8 @@ class DockerEnvironment(Environment):
                             stdout=asyncio.subprocess.PIPE,
                             stderr=asyncio.subprocess.PIPE,
                         )
-                        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+                        stdout, stderr = await asyncio.wait_for(collect_output(proc), timeout=30)
+                        completed = True
                         if proc.returncode != 0:
                             out = (stdout + stderr).decode("utf-8", errors="replace")
                             result.files[i].lint_passed = False
@@ -578,9 +585,8 @@ class DockerEnvironment(Environment):
                         result.files[i].lint_passed = False
                         result.files[i].lint_errors = ["Lint timed out"]
                     finally:
-                        if proc is not None and proc.returncode is None:
-                            proc.kill()
-                            await proc.wait()
+                        if proc is not None and not completed:
+                            await stop_docker_container(proc, name)
 
         except Exception as e:
             for vr in result.files:
@@ -593,7 +599,7 @@ class DockerEnvironment(Environment):
         return result
 
     async def run_code(self, result: SandboxResult, files: list[dict[str, str]]) -> SandboxResult:
-        tmp_dir = Path(tempfile.mkdtemp())
+        tmp_dir = Path(tempfile.mkdtemp()).resolve()
         semaphore = asyncio.Semaphore(max(1, self.config.max_parallel))
         try:
             self._write_files(files, tmp_dir)
@@ -610,11 +616,15 @@ class DockerEnvironment(Environment):
                     file_path = _safe_join(tmp_dir, path)
                     t0 = time.monotonic()
                     proc: Process | None = None
+                    name = f"noema-validation-{uuid.uuid4().hex}"
+                    completed = False
                     try:
                         proc = await asyncio.create_subprocess_exec(
                             "docker",
                             "run",
                             *self.docker_run_flags(),
+                            "--name",
+                            name,
                             "-v",
                             f"{tmp_dir}:/sandbox:ro",
                             "-w",
@@ -626,8 +636,9 @@ class DockerEnvironment(Environment):
                             stderr=asyncio.subprocess.PIPE,
                         )
                         stdout, stderr = await asyncio.wait_for(
-                            proc.communicate(), timeout=self.config.max_cpu_seconds
+                            collect_output(proc), timeout=self.config.max_cpu_seconds
                         )
+                        completed = True
                         result.files[i].duration_ms = (time.monotonic() - t0) * 1000
                         combined = (stdout + stderr).decode("utf-8", errors="replace")
 
@@ -646,9 +657,8 @@ class DockerEnvironment(Environment):
                         result.files[i].run_passed = False
                         result.files[i].run_errors = str(e)[:500]
                     finally:
-                        if proc is not None and proc.returncode is None:
-                            proc.kill()
-                            await proc.wait()
+                        if proc is not None and not completed:
+                            await stop_docker_container(proc, name)
 
             await asyncio.gather(*(_run_one(i, f) for i, f in enumerate(files)))
 
@@ -663,7 +673,7 @@ class DockerEnvironment(Environment):
         return result
 
     async def run_tests(self, result: SandboxResult, files: list[dict[str, str]]) -> SandboxResult:
-        tmp_dir = Path(tempfile.mkdtemp())
+        tmp_dir = Path(tempfile.mkdtemp()).resolve()
         try:
             test_files = [f for f in files if "test" in f.get("path", f.get("filename", ""))]
             if not test_files:
@@ -672,11 +682,15 @@ class DockerEnvironment(Environment):
             self._write_files(files, tmp_dir)
 
             proc: Process | None = None
+            name = f"noema-validation-{uuid.uuid4().hex}"
+            completed = False
             try:
                 proc = await asyncio.create_subprocess_exec(
                     "docker",
                     "run",
                     *self.docker_run_flags(),
+                    "--name",
+                    name,
                     "-v",
                     f"{tmp_dir}:/sandbox:ro",
                     "-w",
@@ -692,7 +706,8 @@ class DockerEnvironment(Environment):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+                stdout, stderr = await asyncio.wait_for(collect_output(proc), timeout=60)
+                completed = True
                 combined = (stdout + stderr).decode("utf-8", errors="replace")
                 result.tests_passed, result.tests_failed = _parse_pytest_counts(
                     combined, proc.returncode or 0
@@ -704,9 +719,8 @@ class DockerEnvironment(Environment):
                 result.tests_failed = max(1, result.tests_failed)
                 log.warning("test_docker_error", error=str(e))
             finally:
-                if proc is not None and proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
+                if proc is not None and not completed:
+                    await stop_docker_container(proc, name)
 
         except Exception as e:
             result.tests_failed = max(1, result.tests_failed)

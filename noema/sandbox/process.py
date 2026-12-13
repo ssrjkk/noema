@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING
+
+from noema.logging import get_logger
 
 if TYPE_CHECKING:
     from asyncio import StreamReader
     from asyncio.subprocess import Process
+
+log = get_logger(__name__)
 
 MAX_STREAM_BYTES = 1_048_576
 
@@ -46,3 +51,38 @@ async def collect_output(proc: Process, limit: int = MAX_STREAM_BYTES) -> tuple[
             if not task.done():
                 task.cancel()
         await asyncio.gather(stdout, stderr, return_exceptions=True)
+
+
+async def stop_docker_container(proc: Process, name: str) -> None:
+    """Reap the CLI and explicitly request removal of its named container."""
+    with contextlib.suppress(ProcessLookupError):
+        if proc.returncode is None:
+            proc.kill()
+    try:
+        async with asyncio.timeout(5):
+            # The process was killed; drain only residual pipe data.
+            await proc.communicate()
+    except (OSError, TimeoutError):
+        log.warning("sandbox_cli_cleanup_incomplete", container=name)
+
+    try:
+        cleanup = await asyncio.create_subprocess_exec(
+            "docker",
+            "rm",
+            "-f",
+            name,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            async with asyncio.timeout(10):
+                if await cleanup.wait() != 0:
+                    log.warning("sandbox_container_removal_not_confirmed", container=name)
+        finally:
+            if cleanup.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    cleanup.kill()
+                async with asyncio.timeout(5):
+                    await cleanup.wait()
+    except (OSError, TimeoutError):
+        log.warning("sandbox_container_removal_not_confirmed", container=name)

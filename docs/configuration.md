@@ -265,3 +265,7 @@ A `checks_passed` result means these checks passed; it does not mean natural
 language goals or arbitrary program behavior were mathematically proven.
 Default generation stays available as a draft workflow. A missing verdict
 does not generate positive LinUCB training feedback.
+
+The code-validation Docker stages now use the same bounded stream collection
+and named-container cleanup as plugin execution. Cleanup is attempted on
+timeout, cancellation, or output overflow; daemon confirmation remains necessary.
