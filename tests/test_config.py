@@ -70,3 +70,18 @@ def test_secret_fields_stay_secret(tmp_path, monkeypatch):
     s = NoemaSettings.from_yaml(_missing_path(tmp_path))
     assert s.llm.openai_api_key.get_secret_value() == "sk-super-secret"
     assert "sk-super-secret" not in repr(s.llm.openai_api_key)
+
+
+@pytest.mark.parametrize("prefix", ["NOEMA_NS_", "NOEMA_NS__", "NOEMA_NEUROSYMBOLIC__"])
+def test_neurosymbolic_env_switches(tmp_path, monkeypatch, prefix):
+    monkeypatch.setenv(prefix + "ENABLED", "true")
+    monkeypatch.setenv(prefix + "STRICT_VERIFICATION", "true")
+    settings = NoemaSettings.from_yaml(_missing_path(tmp_path))
+    assert settings.neurosymbolic.enabled
+    assert settings.neurosymbolic.strict_verification
+
+
+def test_neurosymbolic_canonical_env_takes_precedence(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOEMA_NS__ENABLED", "true")
+    monkeypatch.setenv("NOEMA_NEUROSYMBOLIC__ENABLED", "false")
+    assert not NoemaSettings.from_yaml(_missing_path(tmp_path)).neurosymbolic.enabled

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import grpc
 
+from noema._version import __version__
 from noema.core.types import Requirement, Task, TaskComplexity
 from noema.grpc.noema_engine_pb2 import (
     CancelResponse,
@@ -147,7 +148,7 @@ class NoemaEngineServicer(NoemaEngineServiceServicer):
     async def Health(self, request: Any, context: grpc.aio.ServicerContext) -> HealthResponse:  # noqa: N802
         return HealthResponse(
             status="ok",
-            version="1.0.0",
+            version=__version__,
             uptime_s=round(time.monotonic() - self._start_time, 1),
         )
 

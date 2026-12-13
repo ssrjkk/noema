@@ -181,7 +181,7 @@ noema serve
 # http://localhost:8000
 ```
 
-All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`).
+Core and experiments routes are also available under `/api/v1`. Admin, grid, webhook, queue enqueue and leaderboard routes are mounted at the root only.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -192,7 +192,7 @@ All endpoints available at root (`/think`) and versioned prefix (`/api/v1/think`
 | POST | `/tasks/enqueue` | Async task via Redis/arq |
 | POST | `/experiments` | Benchmark matrix as a service |
 | POST | `/webhooks/incident` | Incident → autonomous fix → PR |
-| GET | `/health`, `/ready`, `/diagnostics`, `/features` | Ops endpoints |
+| GET | `/health`, `/ready`, `/admin/diagnostics`, `/features` | Ops endpoints |
 | GET | `/kernels`, `/agents`, `/knowledge/stats`, `/knowledge/search` | Discovery |
 | GET | `/grid` | Live grid fleet state |
 | GET | `/admin/metrics` | Prometheus-style metrics |
@@ -306,8 +306,6 @@ noema/
 | Metric | Value |
 |---|---|
 | **Tests** | Unit, property and benchmark tests; see [CI results by commit](https://github.com/ssrjkk/noema/actions) |
-| **Source files** | 225 Python files under `noema/` (160 modules + 65 package `__init__`) |
-| **Lines of code** | 43,463 lines, 36,815 of them code (the rest blank and comments) |
 | **CI** | Ruff lint + format, encoding/mojibake gate, mypy, bandit + pip-audit, golden eval, merge gate |
 | **Platforms** | Ubuntu + Windows, Python 3.12 + 3.13 + 3.14 |
 | **Encoding** | Unicode mojibake gate — broken strings fail CI |
@@ -341,6 +339,10 @@ noema/
 **ssrjkk** — [GitHub](https://github.com/ssrjkk)
 
 Project repository: [github.com/ssrjkk/noema](https://github.com/ssrjkk/noema)
+
+## Known limitations
+
+The default workflow returns drafts. Strict verification checks encoded constraints and isolated Python tests, not arbitrary program correctness. Use a separate instance per trust boundary: tenant keys deliberately cannot access shared generation endpoints. Live LLM credentials and production infrastructure are operator responsibilities. See [configuration](docs/configuration.md) and [deployment](docs/deployment.md).
 
 ## License
 

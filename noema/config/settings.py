@@ -28,6 +28,7 @@ _SUBMODEL_KEYS = frozenset(
         "neurosymbolic",
         "audit",
         "autonomy",
+        "federation",
     }
 )
 
@@ -72,6 +73,13 @@ def _env_overrides() -> dict[str, Any]:
     for key, value in os.environ.items():
         if not key.startswith("NOEMA_"):
             continue
+        # Preserve the documented short namespace while honoring canonical overrides.
+        if key.startswith("NOEMA_NS_"):
+            suffix = key.removeprefix("NOEMA_NS_").lstrip("_")
+            canonical = f"NOEMA_NEUROSYMBOLIC__{suffix}"
+            if os.environ.get(canonical) or os.environ.get(f"NOEMA_NEUROSYMBOLIC_{suffix}"):
+                continue
+            key = canonical
         if key.lower() not in valid:
             continue
         if value == "":
@@ -333,7 +341,7 @@ class NeurosymbolicSettings(BaseSettings):
         default=False,
         description="Enable Z3-based neurosymbolic verification (the main product feature). "
         "When disabled, the engine uses Chain-of-Thought reasoning only (no formal verification). "
-        "Set NOEMA_NS__ENABLED=true to enable.",
+        "Set NOEMA_NEUROSYMBOLIC__ENABLED=true (or NOEMA_NS__ENABLED=true) to enable.",
     )
     max_refinement_attempts: int = Field(default=3, ge=1, le=10)
     verification_timeout: float = Field(default=5.0, gt=0)

@@ -120,7 +120,7 @@ pip install -e ".[full]"
 pip install -e ".[dev,full,db,grpc,vault]"
 ```
 
-**Python 3.11+** (CI гоняет 3.12 и 3.13; Docker-образ собирается на 3.14).
+**Python 3.11+** заявлен в метаданных; CI проверяет 3.12–3.14 на Ubuntu и Windows, Docker-образ использует 3.14.
 
 **LLM-провайдеры:** `openai`, `anthropic`, `ollama` + встроенный **fallback-провайдер** (работает без ключей — для демо и CI).
 
@@ -175,7 +175,7 @@ noema serve
 # http://localhost:8000
 ```
 
-Все эндпоинты доступны в корне (`/think`) и под версионированным префиксом (`/api/v1/think`).
+Core- и experiments-маршруты доступны также под `/api/v1`. Admin, grid, webhook, enqueue и leaderboard доступны только в корне.
 
 | Метод | Эндпоинт | Назначение |
 |---|---|---|
@@ -186,7 +186,7 @@ noema serve
 | POST | `/tasks/enqueue` | Асинхронная задача через Redis/arq |
 | POST | `/experiments` | Бенчмарк-матрица как сервис |
 | POST | `/webhooks/incident` | Инцидент → автономный фикс → PR |
-| GET | `/health`, `/ready`, `/diagnostics`, `/features` | Ops |
+| GET | `/health`, `/ready`, `/admin/diagnostics`, `/features` | Ops |
 | GET | `/kernels`, `/agents`, `/knowledge/stats`, `/knowledge/search` | Разведка |
 | GET | `/grid` | Живое состояние грида |
 | GET | `/admin/metrics` | Prometheus-метрики |
@@ -300,8 +300,6 @@ noema/
 | Метрика | Значение |
 |---|---|
 | **Тесты** | Unit, property и benchmark-тесты; [результаты CI по коммитам](https://github.com/ssrjkk/noema/actions) |
-| **Исходные файлы** | 225 Python-файлов в `noema/` (160 модулей + 65 `__init__`) |
-| **Строки кода** | 43 463 всего, 36 815 — код (остальное пустые и комментарии) |
 | **CI** | Ruff lint + format, mypy, bandit, safety, pip-audit |
 | **Платформы** | Ubuntu + Windows, Python 3.12 + 3.13 + 3.14 |
 | **Кодировка** | Mojibake-гейт — сломанные юникод-строки не проходят CI |
@@ -336,6 +334,12 @@ noema/
 
 Репозиторий проекта: [github.com/ssrjkk/noema](https://github.com/ssrjkk/noema)
 
+## Известные ограничения
+
+По умолчанию результаты — черновики. Строгий режим проверяет формальные ограничения и изолированные Python-тесты, но не доказывает корректность произвольной программы. Используйте отдельный экземпляр для каждой границы доверия: tenant-ключи не имеют доступа к общему движку. Внешние LLM и production-инфраструктуру настраивает владелец. См. [настройки](docs/configuration.md) и [развёртывание](docs/deployment.md).
+
 ## Лицензия
 
 MIT. Открытая разработка — идеи, 이슈 и PR приветствуются.
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
+from noema._version import __version__
 from noema.logging import get_logger
 
 log = get_logger(__name__)
@@ -88,7 +90,9 @@ except ImportError:
 
 if _HAS_PROMETHEUS:
     APP_INFO = Info("noema", "Noema metadata")
-    APP_INFO.info({"version": "1.0.0", "python": "3.11+"})
+    APP_INFO.info(
+        {"version": __version__, "python": f"{sys.version_info.major}.{sys.version_info.minor}"}
+    )
 
     REQUEST_COUNT = Counter(
         "noema_http_requests_total", "Total HTTP requests", ["method", "endpoint", "status"]
