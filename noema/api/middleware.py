@@ -38,7 +38,9 @@ class RequestSizeLimitMiddleware:
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self._max_body = get_settings().api.max_request_body
+        settings = get_settings().api
+        self._max_body = settings.max_request_body
+        self._read_timeout = settings.request_timeout_seconds or 60.0
 
     def _too_large(self) -> JSONResponse:
         return JSONResponse(
@@ -72,17 +74,24 @@ class RequestSizeLimitMiddleware:
                 return
 
         body = bytearray()
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            chunk = message.get("body", b"")
-            if len(body) + len(chunk) > self._max_body:
-                await self._too_large()(scope, receive, send)
-                return
-            body.extend(chunk)
-            if not message.get("more_body", False):
-                break
+        try:
+            async with asyncio.timeout(self._read_timeout):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > self._max_body:
+                        await self._too_large()(scope, receive, send)
+                        return
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        break
+        
+        except TimeoutError:
+            response = JSONResponse(status_code=408, content={"error": "request_body_timeout"})
+            await response(scope, receive, send)
+            return
 
         if declared is not None and declared != len(body):
             response = JSONResponse(status_code=400, content={"error": "invalid_content_length"})

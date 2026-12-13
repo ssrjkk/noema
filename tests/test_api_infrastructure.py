@@ -627,3 +627,19 @@ class TestSecurityHeadersMiddleware:
         assert resp.headers.get("X-XSS-Protection") == "1; mode=block"
         assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
         assert resp.headers.get("Cache-Control") == "no-store, no-cache, must-revalidate"
+
+
+async def test_body_receive_deadline_is_independent_of_handler_timeout(app: FastAPI):
+    _override_api_settings(request_timeout_seconds=0.02)
+    app.add_middleware(RequestSizeLimitMiddleware)
+
+    async def slow_body():
+        yield b"partial"
+        await asyncio.sleep(1)
+        yield b"rest"
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/hello", content=slow_body())
+    assert response.status_code == 408
+    assert response.json()["error"] == "request_body_timeout"

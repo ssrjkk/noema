@@ -220,7 +220,7 @@ class TestCoerceValue:
     def test_arithref_real_with_valid_number(self):
         var, fake_z3 = self._arith_ref(is_int=False)
         with patch.dict(sys.modules, {"z3": fake_z3}):
-            assert _coerce_value(var, 3.14) == 3.14
+            assert _coerce_value(var, 3.14) == "157/50"
 
     def test_arithref_int_with_valid_integer(self):
         var, fake_z3 = self._arith_ref(is_int=True)

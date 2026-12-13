@@ -463,3 +463,18 @@ def test_degraded_router_does_not_bypass_exhausted_budget():
     router = ModelRouter(bandit=LinUCBModelRouter(_ARMS))
     with pytest.raises(BudgetExceededError):
         router.select(degraded=True, budget_remaining_usd=0.0)
+
+
+async def test_exact_large_integer_and_decimal_contracts():
+    pytest.importorskip("z3")
+    engine = await _symbolic_engine()
+    graph = await engine.parse_task(
+        {"requirements": [{"name": "x", "min": 2**53, "max": 2**53}]}
+    )
+    assert (await engine.verify_solution({"x": 2**53}, graph))[0]
+    assert not (await engine.verify_solution({"x": 2**53 + 1}, graph))[0]
+    graph = await engine.parse_task(
+        {"requirements": [{"name": "x", "min": "0.10000000000000001", "max": "0.10000000000000001"}]}
+    )
+    assert (await engine.verify_solution({"x": "0.10000000000000001"}, graph))[0]
+    assert not (await engine.verify_solution({"x": "0.1"}, graph))[0]

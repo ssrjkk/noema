@@ -267,3 +267,21 @@ def test_context_tenant_nesting():
     assert get_tenant_id() == "t1"
     reset_tenant_id(t1)
     assert get_tenant_id() == "default"
+
+
+async def test_checkpoint_identity_collision_and_legacy_validation(tmp_path):
+    import json
+
+    store = CheckpointStore(str(tmp_path))
+    await store.save(DAGCheckpoint(task_id="a/b", tenant_id="tenant", step_results={"a": "one"}))
+    await store.save(DAGCheckpoint(task_id="a_b", tenant_id="tenant", step_results={"a": "two"}))
+    first = await store.load("a/b", "tenant")
+    second = await store.load("a_b", "tenant")
+    assert first is not None and first.step_results == {"a": "one"}
+    assert second is not None and second.step_results == {"a": "two"}
+    legacy = store._legacy_path("x/y", "tenant")
+    legacy.write_text(json.dumps({"task_id": "x/y", "tenant_id": "tenant"}), encoding="utf-8")
+    assert await store.load("x_y", "tenant") is None
+    assert await store.load("x/y", "tenant") is not None
+    await store.delete("x_y", "tenant")
+    assert legacy.exists()

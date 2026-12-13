@@ -15,12 +15,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
 import re
 import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -67,17 +67,19 @@ def _sanitize_var_name(name: Any, fallback: str) -> str:
     return safe or fallback
 
 
-def _to_num(value: Any) -> float | None:
-    """Coerce an untrusted numeric-ish value to ``float`` or return ``None``."""
-    if isinstance(value, bool):
-        return None
-    if not isinstance(value, (int, float, str)):
+def _to_num(value: Any) -> Fraction | None:
+    """Preserve decimal and integer literals exactly; bound untrusted magnitudes."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     try:
-        number = float(value)
-    except (ValueError, OverflowError):
+        literal = str(value).strip()
+        if len(literal) > 256:
+            return None
+        if not re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d{1,3})?", literal):
+            return None
+        return Fraction(literal)
+    except (ValueError, OverflowError, ZeroDivisionError):
         return None
-    return number if math.isfinite(number) else None
 
 
 def _coerce_int(value: Any, default: int) -> int:
@@ -98,14 +100,16 @@ def _candidate_name(req: Any, index: int) -> str:
     return str(req.get("name") or req.get("category") or "")
 
 
-def _render_bounds(name: str, lower: float | None, upper: float | None) -> str:
+def _render_bounds(
+    name: str, lower: Fraction | int | float | None, upper: Fraction | int | float | None
+) -> str:
     """Human-readable description of an extracted ``(min, max)`` range."""
     if lower is not None and upper is not None:
-        return f"{name} in [{lower:g}, {upper:g}]"
+        return f"{name} in [{lower}, {upper}]"
     if lower is not None:
-        return f"{name} >= {lower:g}"
+        return f"{name} >= {lower}"
     if upper is not None:
-        return f"{name} <= {upper:g}"
+        return f"{name} <= {upper}"
     return ""
 
 
@@ -188,7 +192,7 @@ def _bound_text_parts(req: dict[str, Any]) -> list[str]:
     return parts
 
 
-def _extract_bounds(req: dict[str, Any]) -> tuple[float | None, float | None]:
+def _extract_bounds(req: dict[str, Any]) -> tuple[Fraction | None, Fraction | None]:
     """Extract numeric ``(min, max)`` bounds from a requirement.
 
     Priority: explicit ``min``/``max`` fields, then natural-language-ish
@@ -207,35 +211,35 @@ def _extract_bounds(req: dict[str, Any]) -> tuple[float | None, float | None]:
         lowered = text.lower()
         in_match = re.search(r"in\s*[\[\(]\s*([-+]?[\d.]+)\s*,\s*([-+]?[\d.]+)\s*[\]\)]", lowered)
         if in_match:
-            lo, hi = float(in_match.group(1)), float(in_match.group(2))
+            lo, hi = Fraction(in_match.group(1)), Fraction(in_match.group(2))
             lower = lo if lower is None else max(lower, lo)
             upper = hi if upper is None else min(upper, hi)
         between_match = re.search(r"between\s+([-+]?[\d.]+)\s+and\s+([-+]?[\d.]+)", lowered)
         if between_match:
-            lo, hi = float(between_match.group(1)), float(between_match.group(2))
+            lo, hi = Fraction(between_match.group(1)), Fraction(between_match.group(2))
             lower = lo if lower is None else max(lower, lo)
             upper = hi if upper is None else min(upper, hi)
         ge_match = re.search(r">=\s*([-+]?[\d.]+)", lowered)
         if ge_match:
-            lo = float(ge_match.group(1))
+            lo = Fraction(ge_match.group(1))
             lower = lo if lower is None else max(lower, lo)
         le_match = re.search(r"<=\s*([-+]?[\d.]+)", lowered)
         if le_match:
-            hi = float(le_match.group(1))
+            hi = Fraction(le_match.group(1))
             upper = hi if upper is None else min(upper, hi)
         min_match = re.search(r"\bmin\s*[:=]?\s*([-+]?[\d.]+)", lowered)
         if min_match:
-            lo = float(min_match.group(1))
+            lo = Fraction(min_match.group(1))
             lower = lo if lower is None else max(lower, lo)
         max_match = re.search(r"\bmax\s*[:=]?\s*([-+]?[\d.]+)", lowered)
         if max_match:
-            hi = float(max_match.group(1))
+            hi = Fraction(max_match.group(1))
             upper = hi if upper is None else min(upper, hi)
         for pattern, kind in _BOUND_PATTERNS:
             match = re.search(pattern, lowered)
             if not match:
                 continue
-            value = float(match.group(1)) * _unit_scale(match.group(2))
+            value = Fraction(match.group(1)) * Fraction(str(_unit_scale(match.group(2))))
             if kind == "lower":
                 lower = value if lower is None else max(lower, value)
             elif kind == "upper":
@@ -280,8 +284,8 @@ def _coerce_value(var: Any, value: Any) -> Any:
         if num is None:
             return None
         if var.is_int():
-            return int(num) if num.is_integer() else None
-        return num
+            return int(num) if num.denominator == 1 else None
+        return str(num)
 
     return None
 
@@ -679,13 +683,13 @@ class SymbolicEngine:
                     return None
 
                 # Fractional bounds need a Real sort; Int would raise on them.
-                use_real = any(v is not None and not v.is_integer() for v in (lower, upper))
+                use_real = any(v is not None and v.denominator != 1 for v in (lower, upper))
                 var = Real(name) if use_real else Int(name)
                 clauses = []
                 if lower is not None:
-                    clauses.append(var >= lower)
+                    clauses.append(var >= (str(lower) if use_real else int(lower)))
                 if upper is not None:
-                    clauses.append(var <= upper)
+                    clauses.append(var <= (str(upper) if use_real else int(upper)))
 
                 return Constraint(
                     name=name,

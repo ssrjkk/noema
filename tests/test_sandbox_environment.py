@@ -234,8 +234,8 @@ class TestParsePytestCounts:
 
     def test_no_summary_returncode_zero(self):
         p, f = _parse_pytest_counts("some output", 0)
-        assert p == 1
-        assert f == 0
+        assert p == 0
+        assert f == 1
 
     def test_no_summary_returncode_nonzero(self):
         p, f = _parse_pytest_counts("some output", 1)

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
-import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from noema.logging import get_logger
+from noema.utils.atomic_io import atomic_write_json
 
 log = get_logger(__name__)
 
@@ -56,7 +57,7 @@ class CheckpointStore:
             log.warning("checkpoint_redis_failed", error=str(e))
 
     def _checkpoint_key(self, task_id: str, tenant_id: str) -> str:
-        return f"noema:ckpt:{tenant_id}:{task_id}"
+        return f"noema:ckpt:v2:{self._identity(task_id, tenant_id)}"
 
     @staticmethod
     def _safe_name(value: str) -> str:
@@ -65,10 +66,16 @@ class CheckpointStore:
         value = value.strip("._")
         return value or "unknown"
 
+    @staticmethod
+    def _identity(task_id: str, tenant_id: str) -> str:
+        payload = json.dumps([tenant_id, task_id], ensure_ascii=False).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
     def _file_path(self, task_id: str, tenant_id: str) -> Path:
-        safe_tenant = self._safe_name(tenant_id)
-        safe_task = self._safe_name(task_id)
-        return self._dir / f"{safe_tenant}__{safe_task}.json"
+        return self._dir / f"v2-{self._identity(task_id, tenant_id)}.json"
+
+    def _legacy_path(self, task_id: str, tenant_id: str) -> Path:
+        return self._dir / f"{self._safe_name(tenant_id)}__{self._safe_name(task_id)}.json"
 
     async def save(self, cp: DAGCheckpoint) -> None:
         data = {
@@ -82,17 +89,8 @@ class CheckpointStore:
             "context": {k: _safe_str(v, 500) for k, v in cp.context.items()},
             "timestamp": time.time(),
         }
-        payload = json.dumps(data, ensure_ascii=False)
-        # Atomic write: write to a temp file in the same directory, then rename,
-        # so a crash mid-save can never leave a truncated checkpoint behind.
         path = self._file_path(cp.task_id, cp.tenant_id)
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
-
-        def _write() -> None:
-            tmp_path.write_text(payload, encoding="utf-8")
-            os.replace(tmp_path, path)
-
-        await asyncio.to_thread(_write)
+        await asyncio.to_thread(atomic_write_json, path, data, backup=False)
         log.debug("checkpoint_saved", task=cp.task_id, steps=len(cp.completed_steps))
 
     async def load(self, task_id: str, tenant_id: str) -> DAGCheckpoint | None:
@@ -100,8 +98,17 @@ class CheckpointStore:
         try:
             text = await asyncio.to_thread(_read_text_if_exists, path)
             if text is None:
+                text = await asyncio.to_thread(
+                    _read_text_if_exists, self._legacy_path(task_id, tenant_id)
+                )
+            if text is None:
                 return None
             data = json.loads(text)
+            if not isinstance(data, dict) or (
+                data.get("task_id"), data.get("tenant_id")
+            ) != (task_id, tenant_id):
+                log.warning("checkpoint_identity_mismatch")
+                return None
             return DAGCheckpoint(
                 task_id=data["task_id"],
                 tenant_id=data.get("tenant_id", tenant_id),
@@ -121,11 +128,22 @@ class CheckpointStore:
         path = self._file_path(task_id, tenant_id)
         try:
             await asyncio.to_thread(_unlink_if_exists, path)
+            legacy = self._legacy_path(task_id, tenant_id)
+            old = await asyncio.to_thread(_read_text_if_exists, legacy)
+            if old is not None:
+                try:
+                    data = json.loads(old)
+                    if isinstance(data, dict) and (
+                        data.get("task_id"), data.get("tenant_id")
+                    ) == (task_id, tenant_id):
+                        await asyncio.to_thread(_unlink_if_exists, legacy)
+                except ValueError:
+                    log.warning("legacy_checkpoint_invalid")
         except OSError as e:
             log.warning("checkpoint_delete_failed", task=task_id, error=str(e))
 
     async def has_checkpoint(self, task_id: str, tenant_id: str) -> bool:
-        return await asyncio.to_thread(self._file_path(task_id, tenant_id).exists)
+        return await self.load(task_id, tenant_id) is not None
 
 
 def _read_text_if_exists(path: Path) -> str | None:

@@ -147,8 +147,8 @@ def _parse_pytest_counts(output: str, returncode: int) -> tuple[int, int]:
 
     ``pytest -q`` does not emit the uppercase ``PASSED``/``FAILED`` markers, so
     counting those substrings misreports green runs as zero passed. The summary
-    line ``"N passed, M failed"`` is parsed instead; when it is missing the
-    return code is the source of truth (0 ⇒ all green, else ≥1 failure).
+    line ``"N passed, M failed"`` is parsed instead. No positive count
+    may be inferred from an exit code alone.
     """
     passed = 0
     failed = 0
@@ -162,9 +162,7 @@ def _parse_pytest_counts(output: str, returncode: int) -> tuple[int, int]:
         failed += int(match_failed.group(1))
     if match_errors:
         failed += int(match_errors.group(1))
-    if not match_passed and not match_failed and not match_errors:
-        passed = 1 if returncode == 0 else 0
-    if returncode != 0:
+    if returncode != 0 or passed == 0:
         failed = max(1, failed)
     return passed, failed
 
@@ -547,7 +545,7 @@ class DockerEnvironment(Environment):
                     # container path must be relative to the mount root, not
                     # just the basename: /sandbox/gate.py does not exist for a
                     # file staged at noema/experiments/gate.py.
-                    container_path = file_path.relative_to(tmp_dir).as_posix()
+                    container_path = file_path.relative_to(tmp_dir.resolve()).as_posix()
                     proc: Process | None = None
                     try:
                         proc = await asyncio.create_subprocess_exec(
