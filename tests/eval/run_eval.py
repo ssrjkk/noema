@@ -2,6 +2,9 @@
 
 Запуск:
     python -m tests.eval.run_eval [--tasks golden_tasks.json] [--output results.json]
+
+By default every task must pass. Use --smoke-only for a pipeline check
+without a model. Execution errors and empty datasets always fail.
 """
 
 from __future__ import annotations
@@ -69,12 +72,15 @@ async def run_single_eval(
     }
 
 
-async def main() -> None:
+async def main() -> int:
     parser = argparse.ArgumentParser(description="Noema Eval Pipeline")
     parser.add_argument("--tasks", default=str(Path(__file__).parent / "golden_tasks.json"))
     parser.add_argument("--output", default="eval_results.json")
     parser.add_argument("--provider", default=None)
     parser.add_argument("--model", default=None)
+    parser.add_argument(
+        "--smoke-only", action="store_true", help="Report scores without enforcing quality"
+    )
     args = parser.parse_args()
 
     tasks_path = Path(args.tasks)
@@ -82,8 +88,10 @@ async def main() -> None:
         print(f"ERROR: Tasks file not found: {tasks_path}")
         sys.exit(1)
 
-    with open(tasks_path) as f:
+    with open(tasks_path, encoding="utf-8") as f:
         golden_tasks = json.load(f)
+    if not isinstance(golden_tasks, list) or not golden_tasks:
+        parser.error("Expected a non-empty list of tasks")
 
     print(f"Golden Eval Pipeline - {len(golden_tasks)} tasks")
     print(f"LLM: {args.provider or 'default'} / {args.model or 'default'}")
@@ -114,6 +122,7 @@ async def main() -> None:
     await noema.shutdown()
 
     summary = {
+        "mode": "smoke" if args.smoke_only else "quality",
         "total": len(golden_tasks),
         "passed": passed,
         "failed": len(golden_tasks) - passed,
@@ -136,7 +145,11 @@ async def main() -> None:
     print(f"Avg judge score: {summary['avg_judge_score']:.3f}")
     print(f"Avg duration: {summary['avg_duration_sec']}s")
     print(f"Output: {output_path}")
+    if args.smoke_only:
+        print("Smoke check only. Quality was not enforced.")
+        return 0
+    return int(passed != len(golden_tasks))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(asyncio.run(main()))

@@ -229,7 +229,7 @@ jobs:
             pip-audit-report.json
 
   golden-eval:
-    name: Golden Eval
+    name: Golden Eval (fallback smoke only)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: test
@@ -246,14 +246,17 @@ jobs:
           pip install --upgrade pip
           pip install -e ".[dev,db]"
 
-      - name: Run golden eval
+      - name: Exercise the evaluation pipeline without a model
         env:
           NOEMA_API_RATE_LIMIT_ENABLED: "false"
           NOEMA_LLM__PROVIDER: "fallback"
         run: |
           python -m tests.eval.run_eval \
+            --smoke-only \
             --tasks tests/eval/golden_tasks.json \
             --output eval_results.json
+          echo 'Fallback smoke only. Model quality was not evaluated.' >> "$GITHUB_STEP_SUMMARY"
+          python -c 'import json; r = json.load(open("eval_results.json")); print("Tasks completed", r["total"], "Judge passes", r["passed"])' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload eval results
         uses: actions/upload-artifact@v7
