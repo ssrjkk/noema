@@ -26,13 +26,16 @@ class CacheEntry:
     timestamp: float = 0.0
     hit_count: int = 1
     embedding: list[float] = field(default_factory=list)
+    scope: str = ""
+    expires_at: float = 0.0
 
 
 class SemanticCache:
     def __init__(self, max_size: int = 500, similarity_threshold: float = 0.92) -> None:
+        if max_size < 1:
+            raise ValueError("cache max_size must be positive")
         self.max_size = max_size
         self.similarity_threshold = similarity_threshold
-        self._tenant_id = get_tenant_id()
         self._entries: dict[str, CacheEntry] = {}
         self._embedder = get_embedder()
         self._stats = {"hits": 0, "misses": 0, "evictions": 0}
@@ -41,6 +44,27 @@ class SemanticCache:
         content = json.dumps(messages, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(content.encode()).hexdigest()[:32]
 
+    def _scope(
+        self, messages: list[dict[str, str]], model: str, tenant_id: str, namespace: str
+    ) -> str:
+        # Structured encoding avoids ambiguous delimiters in user-controlled IDs.
+        roles = [
+            (m.get("role", ""), m.get("content", "") if m.get("role") != "user" else "")
+            for m in messages
+        ]
+        encoded = json.dumps([tenant_id, model, namespace, roles], ensure_ascii=False)
+        return hashlib.sha256(encoded.encode()).hexdigest()
+
+    def _cache_key(self, messages: list[dict[str, str]], scope: str) -> str:
+        return f"v2:{scope}:{self._hash_prompt(messages)}"
+
+    def _insert(self, key: str, entry: CacheEntry) -> None:
+        if key not in self._entries and len(self._entries) >= self.max_size:
+            oldest = min(self._entries, key=lambda k: self._entries[k].timestamp)
+            del self._entries[oldest]
+            self._stats["evictions"] += 1
+        self._entries[key] = entry
+
     def _prompt_text(self, messages: list[dict[str, str]]) -> str:
         return " ".join(m.get("content", "") for m in messages)
 
@@ -48,29 +72,38 @@ class SemanticCache:
         vec = self._embedder.embed_one(text).flatten()
         return vec.tolist()
 
-    def get(self, messages: list[dict[str, str]], model: str, tenant_id: str = "") -> str | None:
-        effective_tenant = tenant_id or get_tenant_id()
-        prompt_hash = self._hash_prompt(messages) + f":t={effective_tenant}"
+    def get(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        tenant_id: str = "",
+        *,
+        namespace: str = "",
+        semantic: bool = True,
+    ) -> str | None:
+        scope = self._scope(messages, model, tenant_id or get_tenant_id(), namespace)
+        prompt_hash = self._cache_key(messages, scope)
+        now = time.time()
+        entry = self._entries.get(prompt_hash)
+        if entry is not None and entry.expires_at <= now:
+            del self._entries[prompt_hash]
+            entry = None
 
-        if prompt_hash in self._entries:
-            entry = self._entries[prompt_hash]
+        if entry is not None:
             entry.hit_count += 1
             self._stats["hits"] += 1
             log.debug("cache_exact_hit", key=prompt_hash[:8], model=model)
             return entry.response
 
-        if self._entries and len(self._entries) > 10:
+        if semantic and len(self._entries) > 10:
             query_text = self._prompt_text(messages)
             qvec = np.asarray(self._compute_embedding(query_text), dtype=np.float32)
-            tenant_suffix = f":t={effective_tenant}"
             keys: list[str] = []
             vectors: list[list[float]] = []
             for key, entry in self._entries.items():
-                # Exact hits are tenant-scoped by key; semantic matches must
-                # never serve a response cached for a different tenant.
-                if not key.endswith(tenant_suffix):
+                if entry.scope != scope or entry.expires_at <= now:
                     continue
-                if entry.embedding and entry.model == model:
+                if entry.embedding and len(entry.embedding) == len(qvec):
                     keys.append(key)
                     vectors.append(entry.embedding)
 
@@ -99,23 +132,29 @@ class SemanticCache:
         model: str,
         tokens_used: int = 0,
         tenant_id: str = "",
+        *,
+        namespace: str = "",
+        semantic: bool = True,
+        ttl: int = 3600,
     ) -> None:
-        if len(self._entries) >= self.max_size:
-            oldest = min(self._entries.keys(), key=lambda k: self._entries[k].timestamp)
-            del self._entries[oldest]
-            self._stats["evictions"] += 1
-
-        effective_tenant = tenant_id or get_tenant_id()
-        prompt_hash = self._hash_prompt(messages) + f":t={effective_tenant}"
-        prompt_text = self._prompt_text(messages)
-        embedding = self._compute_embedding(prompt_text)
-        self._entries[prompt_hash] = CacheEntry(
-            prompt_hash=prompt_hash,
-            response=response,
-            model=model,
-            tokens_used=tokens_used,
-            timestamp=time.time(),
-            embedding=embedding,
+        if ttl <= 0:
+            return
+        scope = self._scope(messages, model, tenant_id or get_tenant_id(), namespace)
+        prompt_hash = self._cache_key(messages, scope)
+        now = time.time()
+        embedding = self._compute_embedding(self._prompt_text(messages)) if semantic else []
+        self._insert(
+            prompt_hash,
+            CacheEntry(
+                prompt_hash=prompt_hash,
+                response=response,
+                model=model,
+                tokens_used=tokens_used,
+                timestamp=now,
+                embedding=embedding,
+                scope=scope,
+                expires_at=now + ttl,
+            ),
         )
 
     @staticmethod

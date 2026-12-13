@@ -71,3 +71,13 @@ A single `/think` spends time in order of typical cost:
   `GET /grid` (heartbeats + draining).
 - PostgreSQL/Redis scale independently; watch `circuit_breaker` recovery windows so
   failover storms don't reopen circuits.
+
+### Response cache correctness
+
+The LLM completion path uses exact response caching, scoped by tenant, model,
+provider, temperature and maximum output tokens. Semantic matching is reserved
+for explicitly chosen cache callers; similarity does not imply equivalent code
+or contracts. Entries expire after one hour by default. Redis cache keys use a
+new versioned format; old entries are intentionally not reused and expire
+according to their existing Redis TTL. Cache hits do not consume new provider
+tokens. This change avoids embedding work on the normal exact-cache path.

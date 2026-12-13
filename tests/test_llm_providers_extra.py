@@ -63,6 +63,7 @@ async def test_complete_returns_cached_response():
     assert resp.content == '{"cached": true}'
     assert resp.model == "test-model"
     mock_cache.get.assert_called_once()
+    assert mock_cache.get.call_args.kwargs["semantic"] is False
     mock_tracer.trace_llm_call.assert_called_once()
 
 
@@ -82,6 +83,10 @@ async def test_complete_caches_successful_response():
 
     assert resp.content == '{"result": 1}'
     mock_cache.set.assert_called_once()
+    assert mock_cache.set.call_args.kwargs["semantic"] is False
+    assert (
+        mock_cache.set.call_args.kwargs["namespace"] == mock_cache.get.call_args.kwargs["namespace"]
+    )
 
 
 @pytest.mark.asyncio

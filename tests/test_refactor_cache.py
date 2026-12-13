@@ -207,3 +207,41 @@ async def test_redis_cache_corrupt_entry_returns_none():
     (k,) = fake.store.keys()
     fake.store[k] = "not-json{{{"
     assert await cache.aget(messages, model="m") is None
+
+
+def test_exact_cache_separates_models_and_generation_settings():
+    cache = SemanticCache(max_size=2)
+    messages = [{"role": "user", "content": "hello"}]
+    cache.set(messages, "first", "a", namespace="provider:0.2:100", semantic=False)
+    assert cache.get(messages, "b", namespace="provider:0.2:100", semantic=False) is None
+    assert cache.get(messages, "a", namespace="provider:0.2:200", semantic=False) is None
+    cache.set(messages, "updated", "a", namespace="provider:0.2:100", semantic=False)
+    assert cache.stats()["size"] == 1
+    assert cache.get(messages, "a", namespace="provider:0.2:100", semantic=False) == "updated"
+
+
+def test_cache_expires_without_embedding(monkeypatch):
+    import noema.cache as cache_module
+
+    cache = SemanticCache()
+    messages = [{"role": "user", "content": "hello"}]
+    monkeypatch.setattr(cache_module.time, "time", lambda: 100)
+    cache.set(messages, "answer", "m", semantic=False, ttl=1)
+    monkeypatch.setattr(cache_module.time, "time", lambda: 101)
+    assert cache.get(messages, "m", semantic=False) is None
+
+
+async def test_redis_cache_hydration_respects_tenant_and_capacity():
+    fake = _FakeRedis()
+    writer = RedisBackedCache(tenant_id="a")
+    writer._redis = fake
+    reader = RedisBackedCache(tenant_id="a", max_size=1)
+    reader._redis = fake
+    first = [{"role": "user", "content": "first"}]
+    second = [{"role": "user", "content": "second"}]
+    await writer.aset(first, "one", "m")
+    await writer.aset(second, "two", "m")
+    assert await reader.aget(first, "m", tenant_id="b") is None
+    assert await reader.aget(first, "m") == "one"
+    assert await reader.aget(second, "m") == "two"
+    assert reader.stats()["size"] == 1

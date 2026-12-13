@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import time
 from typing import Any, cast
 
 from noema.cache import CacheEntry, SemanticCache
@@ -41,7 +42,7 @@ class RedisBackedCache(SemanticCache):
             import redis.asyncio as aioredis
 
             self._redis = aioredis.from_url(self._redis_url, decode_responses=True)
-            log.info("redis_cache_connected", url=self._redis_url)
+            log.info("redis_cache_connected")
         except ImportError:
             log.warning("redis_cache_no_redis_driver")
         except Exception as e:
@@ -66,20 +67,32 @@ class RedisBackedCache(SemanticCache):
         with contextlib.suppress(Exception):
             await self._redis.setex(self._redis_prefix + key, ttl, value)
 
+    def _effective_tenant(self, tenant_id: str) -> str:
+        current = get_tenant_id()
+        return tenant_id or (current if current != "default" else self.tenant_id)
+
     async def aget(
         self, messages: list[dict[str, str]], model: str, tenant_id: str = ""
     ) -> str | None:
-        result = self.get(messages, model, tenant_id=tenant_id)
+        effective_tenant = self._effective_tenant(tenant_id)
+        result = self.get(messages, model, tenant_id=effective_tenant)
         if result is not None:
             return result
         if self._redis:
             try:
-                key = self._hash_prompt(messages) + f":t={tenant_id or self.tenant_id}:m={model}"
+                scope = self._scope(messages, model, effective_tenant, "")
+                key = self._cache_key(messages, scope)
                 cached = await self._redis_get(key)
                 if cached:
                     entry = self._deserialize_entry(cached)
-                    memory_key = self._hash_prompt(messages) + f":t={tenant_id or get_tenant_id()}"
-                    self._entries[memory_key] = entry
+                    if (
+                        entry.scope != scope
+                        or entry.prompt_hash != key
+                        or entry.model != model
+                        or entry.expires_at <= time.time()
+                    ):
+                        return None
+                    self._insert(key, entry)
                     return entry.response
             except Exception as e:
                 log.debug("redis_cache_get_failed_falling_back_to_memory", error=str(e))
@@ -94,16 +107,16 @@ class RedisBackedCache(SemanticCache):
         tenant_id: str = "",
         ttl: int = 3600,
     ) -> None:
-        self.set(messages, response, model, tokens_used, tenant_id=tenant_id)
+        if ttl <= 0:
+            return
+        effective_tenant = self._effective_tenant(tenant_id)
+        self.set(messages, response, model, tokens_used, tenant_id=effective_tenant, ttl=ttl)
         if self._redis:
             try:
-                # set() keys the entry by prompt hash + effective tenant; resolve
-                # the same key here so the redis write always finds its entry.
-                effective_tenant = tenant_id or get_tenant_id()
-                memory_key = self._hash_prompt(messages) + f":t={effective_tenant}"
-                entry = self._entries.get(memory_key)
+                scope = self._scope(messages, model, effective_tenant, "")
+                key = self._cache_key(messages, scope)
+                entry = self._entries.get(key)
                 if entry:
-                    key = memory_key + f":m={model}"
                     await self._redis_set(key, self._serialize_entry(entry), ttl=ttl)
             except Exception as e:
                 log.debug("redis_cache_set_failed_keeping_memory_copy", error=str(e))
@@ -116,6 +129,8 @@ class RedisBackedCache(SemanticCache):
                 "model": entry.model,
                 "tokens_used": entry.tokens_used,
                 "timestamp": entry.timestamp,
+                "scope": entry.scope,
+                "expires_at": entry.expires_at,
                 "hit_count": entry.hit_count,
                 # Full embedding vector — truncating it silently broke
                 # semantic similarity on redis hits (cosine ~0 vs local
@@ -132,6 +147,8 @@ class RedisBackedCache(SemanticCache):
             model=d["model"],
             tokens_used=d.get("tokens_used", 0),
             timestamp=d.get("timestamp", 0.0),
+            scope=d.get("scope", ""),
+            expires_at=d.get("expires_at", 0.0),
             hit_count=d.get("hit_count", 1),
             embedding=d.get("embedding") or [],
         )

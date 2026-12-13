@@ -100,7 +100,16 @@ class BaseLLMProvider(abc.ABC):
 
         msg_dicts = [m.model_dump() for m in messages]
 
-        cached = cache.get(msg_dicts, self.model_name, tenant_id=effective_tenant)
+        # Reasoning and code generation require exact context, not merely similar
+        # text. Include the provider and sampling parameters in the cache scope.
+        namespace = f"{self.name}:{temperature!r}:{max_tokens}"
+        cached = cache.get(
+            msg_dicts,
+            self.model_name,
+            tenant_id=effective_tenant,
+            namespace=namespace,
+            semantic=False,
+        )
         if cached is not None:
             tracer.trace_llm_call(
                 provider=self.name,
@@ -129,6 +138,8 @@ class BaseLLMProvider(abc.ABC):
                     self.model_name,
                     response.tokens_used,
                     tenant_id=effective_tenant,
+                    namespace=namespace,
+                    semantic=False,
                 )
 
             tracer.trace_llm_call(
