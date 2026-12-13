@@ -47,9 +47,12 @@ def _clear_global_cache() -> Iterator[None]:
     The cache is a process-wide singleton keyed on exact prompt hashes; an
     earlier test can otherwise poison a later one with a stale response.
     """
-    from noema.cache import get_cache
+    from noema import cache
 
-    get_cache().clear()
+    # Clearing test state must not instantiate the optional embedding model.
+    existing_cache = cache._cache
+    if existing_cache is not None:
+        existing_cache.clear()
     yield
 
 

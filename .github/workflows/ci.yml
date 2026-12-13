@@ -121,6 +121,7 @@ jobs:
         run: python scripts/check_ci_log_hygiene.py --run "${{ github.run_id }}"
 
   z3-verification:
+    # Keep this check name stable for branch protection.
     name: Z3 / CEGIS / MKS (full extras)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -134,14 +135,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
-      # The main test matrix installs without z3, so the formal-verification
-      # paths run degraded there. This job installs the `full` extra (z3-solver)
-      # so the Z3 CEGIS verifier, unsat_core extraction and MKS mutator actually
-      # execute in CI instead of being skipped.
-      - name: Install dependencies (full)
+      # Run the real solver and neural-adapter error tests without installing
+      # the optional embedder, which downloads a model when initialized.
+      - name: Install solver and neural adapter
         run: |
           pip install --upgrade pip
-          pip install -e ".[dev,full]"
+          pip install -e ".[dev,formal-ci]"
 
       - name: Run formal-verification tests
         env:
