@@ -104,6 +104,7 @@ def _render_bounds(
     name: str, lower: Fraction | int | float | None, upper: Fraction | int | float | None
 ) -> str:
     """Human-readable description of an extracted ``(min, max)`` range."""
+
     def display(value: Fraction | int | float) -> str:
         if isinstance(value, float):
             return format(value, "g")
