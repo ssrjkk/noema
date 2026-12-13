@@ -29,7 +29,7 @@ Noema — это не очередной генератор кода. Это н�
 
 | Главная | Разделы |
 | --- | --- |
-| <img src="docs/screenshots/home.jpg" width="420" alt="Noema — главная страница"> | <img src="docs/screenshots/content.jpg" width="420" alt="Noema — разделы сайта"> |
+| <img src="docs/screenshots/home.jpg" width="420" alt="Главная Noema: 3D-мозг, заголовок и панель песочницы"> | <img src="docs/screenshots/content.jpg" width="420" alt="Noema — разделы сайта"> |
 
 <p align="center"><img src="docs/screenshots/mobile.jpg" width="320" alt="Noema — мобильная версия"></p>
 

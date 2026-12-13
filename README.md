@@ -35,7 +35,7 @@ Captured from the published site in a real browser (Chrome, 1440×900 and 390×8
 
 | Home | Sections |
 | --- | --- |
-| <img src="docs/screenshots/home.jpg" width="420" alt="Noema — landing page"> | <img src="docs/screenshots/content.jpg" width="420" alt="Noema — site sections"> |
+| <img src="docs/screenshots/home.jpg" width="420" alt="Noema landing page with the 3D connectome and sandbox panel"> | <img src="docs/screenshots/content.jpg" width="420" alt="Noema — site sections"> |
 
 <p align="center"><img src="docs/screenshots/mobile.jpg" width="320" alt="Noema — mobile view"></p>
 
