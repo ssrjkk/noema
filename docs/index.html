@@ -67,6 +67,9 @@
 
     #webglViewport canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; }
     #webglViewport canvas:active { cursor: grabbing; }
+    body[data-brain-view] #webglViewport { touch-action: none; }
+    body[data-brain-view] #inspectorDock,
+    body[data-brain-view] #btnToggleInspector { display: none !important; }
     #webglViewport #brainFallback { z-index: 0; cursor: default; }
     #webglViewport canvas:not(#brainFallback) { z-index: 1; }
     #webglViewport canvas[hidden], #brainFallback[hidden], #brainUnavailableNotice[hidden] { display: none; }
@@ -313,7 +316,7 @@
 
       <button id="btnToggleRotate" class="ctrl-btn py-0.5 px-2 text-[9.5px] active" aria-pressed="true" data-desc="авто-вращение коннекта">ОРБИТА</button>
       <button id="btnToggleInspector" class="ctrl-btn py-0.5 px-2 text-[9.5px] xl:hidden" aria-expanded="false" aria-controls="inspectorDock">Z3 &amp; Vm</button>
-      <button id="btnToggleStory" class="ctrl-btn py-0.5 px-2 text-[9.5px]" aria-pressed="false" data-desc="текстовая колонка рядом с моделью">ПОЛНЫЙ ЭКРАН</button>
+      <button id="btnToggleStory" disabled class="ctrl-btn py-0.5 px-2 text-[9.5px]" aria-pressed="false" data-desc="режим просмотра 3D-модели">СМОТРЕТЬ МОЗГ</button>
       <span id="hudScaleReadout" class="hidden sm:inline text-[#38BDF8] w-14 text-right">1.00×</span>
       <span id="hudFpsReadout" class="hidden md:inline text-[#34D399] w-16 text-right">— FPS</span>
       <a class="ctrl-btn py-0.5 px-2 text-[9.5px]" href="https://github.com/ssrjkk/noema" target="_blank" rel="noopener" aria-label="Репозиторий Noema на GitHub">GITHUB ↗</a>
@@ -546,7 +549,7 @@ Interactive browser showcase (not live Z3).</pre>
   </nav>
 
   <script src="./pipeline-demo.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous" integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"></script>
+  <script src="./vendor/three-r128.min.js" crossorigin="anonymous" integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"></script>
   <script>
   (() => {
     const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -675,10 +678,12 @@ Interactive browser showcase (not live Z3).</pre>
       fallbackNotice.hidden = false;
       const rendered = container.querySelector('canvas:not(#brainFallback)');
       if (rendered) rendered.hidden = true;
+      container.dataset.renderMode = 'fallback';
+      document.getElementById('btnToggleStory').disabled = true;
     }
     if (typeof THREE === 'undefined') {
       showUnavailable(
-        'Three.js не загрузился с CDN — 3D-коннектом недоступен. Текстовое описание и симуляция доступны.'
+        'Не удалось загрузить 3D-движок. Показана упрощённая схема. Текстовое описание и симуляция доступны.'
       );
       return;
     }
@@ -716,12 +721,45 @@ Interactive browser showcase (not live Z3).</pre>
       );
       return;
     }
-    const pixelRatio = () => Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.25 : 2);
-    renderer.setPixelRatio(pixelRatio());
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    // Same geometry and shaders at all tiers. Bound the number of pixels first,
+    // then lower only the drawing-buffer scale after sustained slow frames.
+    const PIXEL_BUDGET = 3_000_000;
+    const maxPixelRatio = () => Math.min(
+      window.devicePixelRatio || 1,
+      window.innerWidth < 768 ? 1.25 : 2,
+      Math.sqrt(PIXEL_BUDGET / Math.max(1, window.innerWidth * window.innerHeight))
+    );
+    let renderScale = maxPixelRatio();
+    let pointScaleUniform = null;
+    let slowFrames = 0, fastFrames = 0;
+    let nextScaleChange = 0;
+    function applyRenderScale() {
+      renderer.setPixelRatio(renderScale);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      if (pointScaleUniform) pointScaleUniform.value = renderScale;
+      container.dataset.renderScale = renderScale.toFixed(2);
+    }
+    function adaptRenderScale(frameMs, now) {
+      // A single stall cannot lower quality: we require a sustained slow sequence.
+      if (now < nextScaleChange) return;
+      const cap = maxPixelRatio();
+      const floor = Math.min(cap, 0.75);
+      slowFrames = frameMs > 25 ? slowFrames + 1 : Math.max(0, slowFrames - 2);
+      fastFrames = frameMs < 19 ? fastFrames + 1 : 0;
+      let next = renderScale;
+      if (slowFrames >= 12) next = Math.max(floor, renderScale * 0.82);
+      else if (fastFrames >= 150) next = Math.min(cap, renderScale * 1.12);
+      if (Math.abs(next - renderScale) < 0.025) return;
+      renderScale = next;
+      slowFrames = 0;
+      fastFrames = 0;
+      nextScaleChange = now + 650;
+      applyRenderScale();
+    }
+    applyRenderScale();
     renderer.setClearColor(0x030508, 1);
     container.appendChild(renderer.domElement);
-    fallbackCanvas.hidden = true;
+    renderer.domElement.hidden = true;
     fallbackNotice.hidden = true;
     renderer.domElement.setAttribute('aria-hidden', 'true');
 
@@ -745,6 +783,7 @@ Interactive browser showcase (not live Z3).</pre>
         if (viewport) viewport.setAttribute('aria-label', VIEWPORT_ARIA + ' — графический контекст потерян, сцена остановлена');
         fallbackCanvas.hidden = false;
         renderer.domElement.hidden = true;
+        container.dataset.renderMode = 'fallback';
         if (glLostNotice) return;
         glLostNotice = document.createElement('div');
         glLostNotice.setAttribute('role', 'alert');
@@ -768,8 +807,7 @@ Interactive browser showcase (not live Z3).</pre>
       } else {
         if (hud) { hud.textContent = '— FPS'; hud.style.color = ''; }
         if (viewport) viewport.setAttribute('aria-label', VIEWPORT_ARIA);
-        fallbackCanvas.hidden = true;
-        renderer.domElement.hidden = false;
+        // The first successful restored frame replaces the fallback.
         if (glLostNotice) { glLostNotice.remove(); glLostNotice = null; }
       }
     }
@@ -784,8 +822,9 @@ Interactive browser showcase (not live Z3).</pre>
 
     renderer.domElement.addEventListener('webglcontextrestored', () => {
       glLost = false;
-      renderer.setPixelRatio(pixelRatio());
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderScale = Math.min(renderScale, maxPixelRatio());
+      slowFrames = fastFrames = 0;
+      applyRenderScale();
       renderer.setClearColor(0x030508, 1);
       glLostUi(false);
       lastTs = performance.now();
@@ -972,11 +1011,12 @@ Interactive browser showcase (not live Z3).</pre>
 
     const neuronUniforms = {
       uTime: { value: 0 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: renderScale },
       uWaveOrigin: { value: new THREE.Vector3(0, 1.5, 0) },
       uWaveProgress: { value: -100.0 }
     };
 
+    pointScaleUniform = neuronUniforms.uPixelRatio;
     const neuronMat = new THREE.ShaderMaterial({
       uniforms: neuronUniforms,
       vertexShader: `
@@ -1302,10 +1342,17 @@ Interactive browser showcase (not live Z3).</pre>
       syncStepUI(stepIdx);
     }
 
-    let isPointerDown = false, prevPointerX = 0, prevPointerY = 0;
-    renderer.domElement.addEventListener('mousedown', (e) => { isPointerDown = true; prevPointerX = e.clientX; prevPointerY = e.clientY; });
-    window.addEventListener('mousemove', (e) => {
-      if (!isPointerDown) return;
+    let activePointer = null, prevPointerX = 0, prevPointerY = 0;
+    const brainCanvas = renderer.domElement;
+    brainCanvas.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0 || (e.pointerType === 'touch' && !isFullscreenBrain)) return;
+      activePointer = e.pointerId;
+      prevPointerX = e.clientX;
+      prevPointerY = e.clientY;
+      brainCanvas.setPointerCapture(e.pointerId);
+    });
+    brainCanvas.addEventListener('pointermove', (e) => {
+      if (activePointer !== e.pointerId) return;
       const dx = e.clientX - prevPointerX, dy = e.clientY - prevPointerY;
       prevPointerX = e.clientX; prevPointerY = e.clientY;
       if (Math.hypot(dx, dy) > 1) {
@@ -1316,7 +1363,11 @@ Interactive browser showcase (not live Z3).</pre>
         manualRotX = Math.max(-0.85, Math.min(0.85, manualRotX + dy * 0.005));
       }
     });
-    window.addEventListener('mouseup', () => { isPointerDown = false; });
+    for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      brainCanvas.addEventListener(eventName, (e) => {
+        if (activePointer === e.pointerId) activePointer = null;
+      });
+    }
 
     renderer.domElement.addEventListener('wheel', (e) => {
       if (e.ctrlKey || e.metaKey || isFullscreenBrain || cameraControlMode === 'MANUAL_OVERRIDE') {
@@ -1340,7 +1391,7 @@ Interactive browser showcase (not live Z3).</pre>
       hhCtx.beginPath(); hhCtx.moveTo(0, h * 0.72); hhCtx.lineTo(w, h * 0.72); hhCtx.stroke();
 
       const isUnsat = activeStepIndex === 4 || unsatPulseTimer > 0.05 || !(smtState.div && smtState.lock && smtState.tau);
-      if (!prefersReducedMotion) hhPhase = (hhPhase + 0.022) % 1;
+      if (!prefersReducedMotion) hhPhase = (hhPhase + 0.0845) % 1;
       hhCtx.beginPath();
       let lastVm = -65.0;
       for (let x = 0; x < w; x += 2) {
@@ -1362,13 +1413,16 @@ Interactive browser showcase (not live Z3).</pre>
     }
 
     let lastTs = performance.now(), fpsAcc = 0, fpsCount = 0;
+    let lastScopeAt = -Infinity, lastScaleReadout = '', sparksDrawn = false;
     const tmpPt = new THREE.Vector3();
     function animate(nowTs) {
       rafId = 0;
       if (document.hidden || glLost) return;
-      const dt = Math.min(0.05, (nowTs - lastTs) * 0.001);
+      const elapsedMs = Math.max(0, nowTs - lastTs);
+      const dt = Math.min(0.05, elapsedMs * 0.001);
       lastTs = nowTs;
-      fpsAcc += dt; fpsCount++;
+      adaptRenderScale(elapsedMs, nowTs);
+      fpsAcc += elapsedMs * 0.001; fpsCount++;
       if (fpsAcc >= 0.4) {
         DOM.hudFpsReadout.textContent = `${Math.round(fpsCount / fpsAcc)} FPS`;
         fpsAcc = 0; fpsCount = 0;
@@ -1403,22 +1457,35 @@ Interactive browser showcase (not live Z3).</pre>
         hm.ring.lookAt(camera.position);
       });
 
-      const sAttr = sparkGeo.attributes.position.array;
-      for (let s = 0; s < SPARK_TOTAL; s++) {
-        const m = sparkMeta[s];
-        if (!prefersReducedMotion) {
-          m.t += m.speed;
-          if (m.t > 1) m.t -= 1;
+      if (!prefersReducedMotion || !sparksDrawn) {
+        const sAttr = sparkGeo.attributes.position.array;
+        for (let s = 0; s < SPARK_TOTAL; s++) {
+          const m = sparkMeta[s];
+          if (!prefersReducedMotion) m.t = (m.t + m.speed * dt * 60) % 1;
+          highwayCurves[m.curveIdx].getPointAt(m.t, tmpPt);
+          sAttr[s * 3] = tmpPt.x; sAttr[s * 3 + 1] = tmpPt.y; sAttr[s * 3 + 2] = tmpPt.z;
         }
-        highwayCurves[m.curveIdx].getPointAt(m.t, tmpPt);
-        sAttr[s * 3] = tmpPt.x; sAttr[s * 3 + 1] = tmpPt.y; sAttr[s * 3 + 2] = tmpPt.z;
+        sparkGeo.attributes.position.needsUpdate = true;
+        sparksDrawn = true;
       }
-      sparkGeo.attributes.position.needsUpdate = true;
 
       const dist = camera.position.distanceTo(camLookAtCurrent);
-      DOM.hudScaleReadout.textContent = `${(52 / Math.max(12, dist)).toFixed(2)}×`;
-      drawOscilloscope();
+      const scaleLabel = `${(52 / Math.max(12, dist)).toFixed(2)}×`;
+      if (scaleLabel !== lastScaleReadout) {
+        DOM.hudScaleReadout.textContent = scaleLabel;
+        lastScaleReadout = scaleLabel;
+      }
+      if (nowTs - lastScopeAt >= 64 && !isFullscreenBrain) {
+        drawOscilloscope();
+        lastScopeAt = nowTs;
+      }
       renderer.render(scene, camera);
+      if (renderer.domElement.hidden && !renderer.getContext().isContextLost()) {
+        renderer.domElement.hidden = false;
+        fallbackCanvas.hidden = true;
+        container.dataset.renderMode = 'webgl';
+        DOM.btnToggleStory.disabled = false;
+      }
       rafId = requestAnimationFrame(animate);
     }
 
@@ -1434,7 +1501,18 @@ Interactive browser showcase (not live Z3).</pre>
       isFullscreenBrain = !isFullscreenBrain;
       DOM.storyColumn.classList.toggle('is-hidden', isFullscreenBrain);
       DOM.storyColumn.inert = isFullscreenBrain;
-      setToggle(DOM.btnToggleStory, isFullscreenBrain ? 'ПОКАЗАТЬ ТЕКСТ' : 'ПОЛНЫЙ ЭКРАН', isFullscreenBrain);
+      document.body.toggleAttribute('data-brain-view', isFullscreenBrain);
+      if (isFullscreenBrain) {
+        const overview = NEURAL_HUBS[0];
+        setCameraMode('MANUAL_OVERRIDE');
+        camLookAtGoal.copy(overview.pos);
+        camTargetPos.copy(overview.camOffset);
+        manualRotX = 0.08;
+        manualRotY = overview.rotY;
+      } else {
+        setCameraMode('SCROLL_LOCKED');
+      }
+      setToggle(DOM.btnToggleStory, isFullscreenBrain ? 'ПОКАЗАТЬ ТЕКСТ' : 'СМОТРЕТЬ МОЗГ', isFullscreenBrain);
       updateCameraFromScroll();
     });
 
@@ -1497,8 +1575,9 @@ Interactive browser showcase (not live Z3).</pre>
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(pixelRatio());
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderScale = Math.min(renderScale, maxPixelRatio());
+      slowFrames = fastFrames = 0;
+      applyRenderScale();
       updateCameraFromScroll();
     });
 
@@ -1516,16 +1595,16 @@ Interactive browser showcase (not live Z3).</pre>
       }
     });
 
-    window.addEventListener('load', () => {
-      updateZ3SandboxUI();
-      updateCameraFromScroll();
-      if (renderer.getContext().isContextLost()) {
-        glLost = true;
-        glLostUi(true);
-        return;
-      }
-      if (!document.hidden && !rafId) rafId = requestAnimationFrame(animate);
-    });
+    updateZ3SandboxUI();
+    updateCameraFromScroll();
+    if (renderer.getContext().isContextLost()) {
+      glLost = true;
+      glLostUi(true);
+    } else if (!document.hidden && !rafId) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(animate);
+    }
+    window.addEventListener('load', updateCameraFromScroll, { once: true });
   })();
   </script>
 </body>

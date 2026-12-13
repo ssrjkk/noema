@@ -9,6 +9,8 @@ referenced but not committed is a 404 nobody sees.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 from pathlib import Path
 
@@ -174,3 +176,23 @@ def test_showcase_uses_local_stylesheet_not_runtime_tailwind() -> None:
     assert 'href="./showcase.css"' in html
     assert "cdn.tailwindcss.com" not in html
     assert ".grid" in _page("showcase.css")
+
+
+def test_brain_uses_the_vendored_pinned_renderer() -> None:
+    html = _page("index.html")
+    renderer = DOCS / "vendor" / "three-r128.min.js"
+    digest = base64.b64encode(hashlib.sha384(renderer.read_bytes()).digest()).decode("ascii")
+    assert 'src="./vendor/three-r128.min.js"' in html
+    assert f'integrity="sha384-{digest}"' in html
+    assert "MIT License" in _page("vendor/three-LICENSE.txt")
+    assert "cdnjs.cloudflare.com/ajax/libs/three.js/" not in html
+
+
+def test_render_budget_does_not_reduce_neuron_count() -> None:
+    html = _page("index.html")
+    assert "const TOTAL_NEURONS = 95000;" in html
+    assert "const PIXEL_BUDGET = 3_000_000;" in html
+    assert "renderer.setPixelRatio(renderScale)" in html
+    assert 'document.body.toggleAttribute("data-brain-view"' in html or (
+        "document.body.toggleAttribute('data-brain-view'" in html
+    )
