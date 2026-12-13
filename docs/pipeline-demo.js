@@ -36,7 +36,12 @@
 
   async function runLocalDemoSimulation() {
     const currentRun = ++simRunId;
-    const taskTitle = (LIVE_DOM.input.value || 'FastAPI service').trim();
+    const taskTitle = LIVE_DOM.input.value.trim() || 'FastAPI service';
+    for (const field of [LIVE_DOM.routerArm, LIVE_DOM.mksScore, LIVE_DOM.mctsInfo, LIVE_DOM.judgeCalib]) {
+      field.textContent = '—';
+      field.className = 'text-[#94A3B8] font-semibold';
+    }
+    LIVE_DOM.eventLog.textContent = 'Starting offline simulation…';
     LIVE_DOM.status.textContent = 'DEMO SIM';
     LIVE_DOM.status.className = 'text-[#38BDF8]';
 

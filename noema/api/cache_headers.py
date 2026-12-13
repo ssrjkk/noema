@@ -1,4 +1,4 @@
-"""Cache-Control and ETag middleware for API responses."""
+"""Conditional responses for the public liveness endpoint only."""
 
 from __future__ import annotations
 
@@ -6,81 +6,56 @@ import hashlib
 from typing import TYPE_CHECKING
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response as StarResponse
 
 if TYPE_CHECKING:
     from fastapi import Request, Response
 
 
 class CacheControlMiddleware(BaseHTTPMiddleware):
-    """Adds Cache-Control and ETag headers to cacheable GET responses.
+    """Never advertise protected or tenant-dependent responses as shared-cacheable."""
 
-    Configuration (path → max_age in seconds):
-        /health: 10s
-        /admin/metrics: 5s
-        /knowledge/stats: 30s
-        /features: 30s
-        /kernels: 60s
-        /agents: 60s
-    """
-
-    CACHE_CONFIG: dict[str, int] = {
-        "/health": 10,
-        "/admin/metrics": 5,
-        "/knowledge/stats": 30,
-        "/features": 30,
-        "/kernels": 60,
-        "/agents": 60,
-    }
+    CACHE_CONFIG: dict[str, int] = {"/health": 0}
+    _PRIVATE_PATHS = frozenset(
+        {"/admin/metrics", "/knowledge/stats", "/features", "/kernels", "/agents"}
+    )
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
-
         if request.method != "GET":
             return response
 
-        path = str(request.url.path)
+        path = request.url.path
+        if path.startswith("/api/v1/"):
+            path = path.removeprefix("/api/v1")
+        if any(
+            path == prefix or path.startswith(prefix + "/") for prefix in self._PRIVATE_PATHS
+        ) or (path.startswith("/health/") or request.url.path.startswith("/api/v1/health")):
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
 
-        # Check if this path has a cache config
-        max_age = None
-        for cached_path, age in self.CACHE_CONFIG.items():
-            if path == cached_path or path.startswith(cached_path + "/"):
-                max_age = age
-                break
+        if request.url.path not in self.CACHE_CONFIG or response.status_code != 200:
+            return response
+        if "set-cookie" in response.headers:
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
 
-        if max_age is not None and response.status_code < 400:
-            # Generate ETag from response body
-            body_iterator = getattr(response, "body_iterator", None)
-            if body_iterator is None:
-                return response
-            body = b""
-            async for chunk in body_iterator:
-                body += chunk
-            etag = hashlib.md5(body, usedforsecurity=False).hexdigest()  # nosec B324 - fingerprint
+        body_iterator = getattr(response, "body_iterator", None)
+        if body_iterator is None:
+            return response
 
-            # Check If-None-Match
-            if_none_match = request.headers.get("If-None-Match", "")
-            if if_none_match.strip('"') == etag:
-                from starlette.responses import Response as StarResponse
+        body = b"".join([chunk async for chunk in body_iterator])
+        etag = f'"{hashlib.sha256(body).hexdigest()}"'
+        headers = dict(response.headers)
+        headers["cache-control"] = "private, max-age=0, must-revalidate"
+        headers["etag"] = etag
+        if request.headers.get("If-None-Match") == etag:
+            headers.pop("content-length", None)
+            return StarResponse(status_code=304, headers=headers)
 
-                return StarResponse(
-                    status_code=304,
-                    headers={
-                        "ETag": f'"{etag}"',
-                        "Cache-Control": f"public, max-age={max_age}",
-                    },
-                )
-
-            # Rebuild response with body consumed from iterator
-            from starlette.responses import Response as StarResponse
-
-            new_resp = StarResponse(
-                content=body,
-                status_code=response.status_code,
-                headers=dict(response.headers),
-                media_type=response.media_type,
-            )
-            new_resp.headers["Cache-Control"] = f"public, max-age={max_age}, must-revalidate"
-            new_resp.headers["ETag"] = f'"{etag}"'
-            return new_resp
-
-        return response
+        return StarResponse(
+            content=body,
+            status_code=response.status_code,
+            headers=headers,
+            background=response.background,
+        )

@@ -233,6 +233,23 @@
       }
     }
 
+    .noema-start { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 16px; }
+    .noema-primary, .noema-secondary {
+      display:inline-flex; align-items:center; justify-content:center; gap:8px;
+      padding:11px 16px; min-height:44px; border-radius:8px; font-size:13px;
+      font-weight:600; text-decoration:none;
+    }
+    .noema-primary { background:#38BDF8; color:#04070D; }
+    .noema-primary:hover { background:#7DD3FC; }
+    .noema-secondary { border:1px solid #526075; color:#F4F7FB; }
+    .noema-secondary:hover { border-color:#38BDF8; }
+    a:focus-visible, button:focus-visible, input:focus-visible {
+      outline:2px solid #7DD3FC; outline-offset:3px;
+    }
+    @media (max-width: 767px) {
+      .noema-start > a { flex:1 1 140px; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .scroll-progress-fill, .story-column, .locus-card, .ctrl-btn, .smt-toggle {
         transition: none !important;
@@ -349,7 +366,7 @@ Interactive browser showcase (not live Z3).</pre>
           <div id="mlJudgeCalib" class="text-[#94A3B8] font-semibold">—</div>
         </div>
       </div>
-      <div id="sseEventLog" class="mt-1.5 text-[9px] text-[#94A3B8] truncate">
+      <div id="sseEventLog" role="log" aria-live="polite" class="mt-1.5 text-[11px] leading-relaxed text-[#94A3B8] break-words">
         Offline showcase · Click SIM to animate N-01 to N-05
       </div>
     </div>
@@ -370,10 +387,10 @@ Interactive browser showcase (not live Z3).</pre>
           LOCUS 00 // NOEMA NEUROSYMBOLIC ENGINE
         </div>
         <h1 class="font-display text-4xl sm:text-[42px] font-bold leading-[1.06] tracking-tight text-[#F4F7FB] mb-3">
-          Инженерный разум <span class="text-[#38BDF8]">Noema</span> из 95,000 нейронов.
+          <span class="text-[#38BDF8]">Noema</span> — инженерный разум с проверяемым результатом.
         </h1>
         <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
-          Никаких каркасов — анатомия полушарий, извилин коры, мозжечка и ствола соткана из <strong>95,000 нейронов</strong> и <strong>135,000 синаптических волокон</strong>. Визуализация отражает архитектуру <code>ssrjkk/noema</code>: LLM предлагает решение, <strong>Z3</strong> и <code>static.py</code> проверяют контракты (<em>fail-closed</em>), а <strong>Docker-песочница</strong> валидирует код до создания PR.
+          LLM предлагает решение, <strong>Z3</strong> проверяет формализованные контракты, а <strong>Docker-песочница</strong> валидирует код до создания PR. Интерактивный коннектом из 95 000 визуальных нейронов показывает этот маршрут; это симуляция, а не работающая нейросеть или live-проверка.
         </p>
         <div class="grid grid-cols-3 gap-2 mb-4 font-mono-tech text-[10px]">
           <div class="p-2 rounded-lg bg-[#04070D]/90 border border-[#94A3B8]/15">
@@ -388,6 +405,10 @@ Interactive browser showcase (not live Z3).</pre>
             <div class="text-[#526075]">PYTHON CI</div>
             <div class="text-[#34D399] font-semibold text-xs">3.12–3.14</div>
           </div>
+        </div>
+        <div class="noema-start">
+          <a href="https://github.com/ssrjkk/noema#quick-start" class="noema-primary">Запустить Noema <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/ssrjkk/noema/blob/main/docs/architecture.md" class="noema-secondary">Архитектура ↗</a>
         </div>
         <div class="flex flex-wrap gap-2 pt-3 border-t border-[#94A3B8]/15">
           <button id="btnTriggerCascade" class="ctrl-btn active">ИМПУЛЬС N-01 → N-05</button>
@@ -670,8 +691,9 @@ Interactive browser showcase (not live Z3).</pre>
       );
       return;
     }
+    const pixelRatio = () => Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.25 : 2);
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x030508, 1);
     container.appendChild(renderer.domElement);
     fallbackCanvas.hidden = true;
@@ -737,14 +759,14 @@ Interactive browser showcase (not live Z3).</pre>
 
     renderer.domElement.addEventListener('webglcontextrestored', () => {
       glLost = false;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(pixelRatio());
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.setClearColor(0x030508, 1);
       glLostUi(false);
       lastTs = performance.now();
       fpsAcc = 0;
       fpsCount = 0;
-      if (!rafId) rafId = requestAnimationFrame(animate);
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(animate);
     }, false);
 
     const brainRoot = new THREE.Group();
@@ -1311,7 +1333,10 @@ Interactive browser showcase (not live Z3).</pre>
     }
 
     let lastTs = performance.now(), fpsAcc = 0, fpsCount = 0;
+    const tmpPt = new THREE.Vector3();
     function animate(nowTs) {
+      rafId = 0;
+      if (document.hidden || glLost) return;
       const dt = Math.min(0.05, (nowTs - lastTs) * 0.001);
       lastTs = nowTs;
       fpsAcc += dt; fpsCount++;
@@ -1350,7 +1375,6 @@ Interactive browser showcase (not live Z3).</pre>
       });
 
       const sAttr = sparkGeo.attributes.position.array;
-      const tmpPt = new THREE.Vector3();
       for (let s = 0; s < SPARK_TOTAL; s++) {
         const m = sparkMeta[s];
         if (!prefersReducedMotion) {
@@ -1450,11 +1474,26 @@ Interactive browser showcase (not live Z3).</pre>
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(pixelRatio());
       renderer.setSize(window.innerWidth, window.innerHeight);
       updateCameraFromScroll();
     });
 
-    window.onload = function () {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        return;
+      }
+      if (!glLost && !rafId) {
+        lastTs = performance.now();
+        fpsAcc = 0;
+        fpsCount = 0;
+        rafId = requestAnimationFrame(animate);
+      }
+    });
+
+    window.addEventListener('load', () => {
       updateZ3SandboxUI();
       updateCameraFromScroll();
       if (renderer.getContext().isContextLost()) {
@@ -1462,8 +1501,8 @@ Interactive browser showcase (not live Z3).</pre>
         glLostUi(true);
         return;
       }
-      rafId = requestAnimationFrame(animate);
-    };
+      if (!document.hidden && !rafId) rafId = requestAnimationFrame(animate);
+    });
   })();
   </script>
 </body>

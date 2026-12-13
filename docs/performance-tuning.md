@@ -39,7 +39,7 @@ A single `/think` spends time in order of typical cost:
 ## Memory & caching
 
 - Multi-layer cache (`SEMANTIC_CACHE`) keeps hot tasks out of the LLM. `GET/POST
-  /knowledge` are cheap; `CacheControlMiddleware` emits `ETag`/`Cache-Control`.
+  /knowledge` are cheap; `CacheControlMiddleware` emits a conditional ETag for public liveness only; protected statistics and discovery endpoints are not shared-cacheable.
 - Persisted stores (memory, checkpoints, reasoning traces) write under `.noema/`;
   put that on fast storage, and keep `.noema/traces` pruning/archiving scheduled.
 

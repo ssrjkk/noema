@@ -477,8 +477,20 @@ class TestCacheControlMiddleware:
             resp = await client.get("/health")
         assert resp.status_code == 200
         cc = resp.headers.get("Cache-Control", "")
-        assert "public" in cc
-        assert "max-age=10" in cc
+        assert "private" in cc
+        assert "max-age=0" in cc
+
+    @pytest.mark.parametrize(
+        "path", ["/admin/metrics", "/knowledge/stats", "/features", "/kernels", "/agents"]
+    )
+    async def test_protected_responses_are_not_shared_cached(self, app: FastAPI, path: str):
+        app.add_middleware(CacheControlMiddleware)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(path)
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == "private, no-store"
+        assert "ETag" not in resp.headers
 
     async def test_etag_computed_from_body(self, app: FastAPI):
         app.add_middleware(CacheControlMiddleware)

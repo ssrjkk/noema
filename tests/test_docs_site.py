@@ -129,3 +129,17 @@ def test_pipeline_walkthrough_is_loaded_before_the_webgl_renderer() -> None:
     demo = _page("pipeline-demo.js")
     assert "new THREE." not in demo and "getContext(" not in demo
     assert "btnToggleInspector" in demo and "btnRunLiveThink" in demo
+
+
+def test_product_entrypoints_and_simulation_disclosure() -> None:
+    html = _page("index.html")
+    assert "https://github.com/ssrjkk/noema#quick-start" in html
+    assert "https://github.com/ssrjkk/noema/blob/main/docs/architecture.md" in html
+    assert "не работающая нейросеть или live-проверка" in html
+
+
+def test_hidden_tab_stops_rendering() -> None:
+    html = _page("index.html")
+    assert "visibilitychange" in html
+    assert "if (document.hidden || glLost) return;" in html
+    assert "cancelAnimationFrame(rafId)" in html

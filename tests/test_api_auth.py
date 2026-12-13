@@ -185,3 +185,21 @@ async def test_multi_tenant_tenant_context_restored_on_error():
     ):
         await mw.dispatch(req, failing_call_next)
     mock_reset.assert_called_once_with("token")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("multi_tenant", [False, True])
+async def test_non_ascii_key_rejected_without_server_error(call_next, multi_tenant):
+    settings = MagicMock()
+    settings.api.api_key_header = "X-API-Key"
+    settings.api.api_key.get_secret_value.return_value = "secret-key"
+    binding = MagicMock()
+    binding.key.get_secret_value.return_value = "secret-key"
+    settings.api.api_keys = [binding] if multi_tenant else []
+    mw = APIKeyAuthMiddleware(MagicMock())
+    req = _make_request("/api/data", {"X-API-Key": "caf\u00e9"})
+
+    with patch("noema.api.auth.get_settings", return_value=settings):
+        resp = await mw.dispatch(req, call_next)
+    assert resp.status_code == 403
+    call_next.assert_not_awaited()

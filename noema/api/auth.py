@@ -62,7 +62,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             tenant_id = None
             for binding in settings.api.api_keys:
                 expected = binding.key.get_secret_value()
-                if expected and secrets.compare_digest(provided_key, expected):
+                if expected and secrets.compare_digest(provided_key.encode(), expected.encode()):
                     tenant_id = binding.tenant_id
                     break
 
@@ -92,7 +92,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                     },
                 )
 
-            if not secrets.compare_digest(provided_key, master_key):
+            if not secrets.compare_digest(provided_key.encode(), master_key.encode()):
                 return JSONResponse(
                     status_code=403,
                     content={"error": "invalid_api_key", "message": "API key is invalid"},
