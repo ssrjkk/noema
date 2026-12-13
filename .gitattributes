@@ -1,0 +1,2 @@
+# SRI authenticates the exact vendored bytes on every checkout.
+docs/vendor/three-r128.min.js -text
