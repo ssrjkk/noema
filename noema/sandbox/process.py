@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 MAX_STREAM_BYTES = 1_048_576
 
 
-class OutputLimitExceeded(RuntimeError):
+class OutputLimitExceededError(RuntimeError):
     """A subprocess exceeded the permitted captured output."""
 
 
@@ -20,7 +20,7 @@ async def _read_bounded(stream: StreamReader, limit: int) -> bytes:
     data = bytearray()
     while chunk := await stream.read(65536):
         if len(data) + len(chunk) > limit:
-            raise OutputLimitExceeded("Subprocess output limit exceeded")
+            raise OutputLimitExceededError("Subprocess output limit exceeded")
         data.extend(chunk)
     return bytes(data)
 

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from noema.config.settings import get_settings
 from noema.logging import get_logger
-from noema.sandbox.process import OutputLimitExceeded, collect_output
+from noema.sandbox.process import OutputLimitExceededError, collect_output
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
@@ -404,7 +404,7 @@ _emit(output)
                     exit_code=-1,
                     timed_out=True,
                 )
-            except OutputLimitExceeded:
+            except OutputLimitExceededError:
                 return SandboxResult(success=False, error="Sandbox output limit exceeded")
             finally:
                 if not completed:

@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from noema.sandbox.process import OutputLimitExceeded, collect_output
+from noema.sandbox.process import OutputLimitExceededError, collect_output
 
 
 async def _spawn(code: str):
@@ -30,7 +30,7 @@ async def test_collects_both_streams():
 async def test_output_overflow_is_rejected(stream):
     proc = await _spawn(f"import sys; sys.{stream}.write('x' * 10000)")
     try:
-        with pytest.raises(OutputLimitExceeded):
+        with pytest.raises(OutputLimitExceededError):
             await asyncio.wait_for(collect_output(proc, limit=1024), timeout=10)
     finally:
         if proc.returncode is None:

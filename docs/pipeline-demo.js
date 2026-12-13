@@ -26,10 +26,30 @@
     mksScore: document.getElementById('mlMksScore'),
     mctsInfo: document.getElementById('mlMctsInfo'),
     judgeCalib: document.getElementById('mlJudgeCalib'),
-    eventLog: document.getElementById('sseEventLog')
+    eventLog: document.getElementById('sseEventLog'),
+    z3Badge: document.getElementById('z3Badge'),
+    z3Details: document.getElementById('z3CounterexampleBox')
   };
 
   let simRunId = 0;
+  let running = false;
+
+  function setRunning(value) {
+    running = value;
+    LIVE_DOM.btnRun.textContent = value ? 'СТОП' : 'ПУСК';
+    LIVE_DOM.btnRun.setAttribute('aria-pressed', String(value));
+    LIVE_DOM.btnRun.setAttribute('aria-label', value ? 'Остановить демонстрацию' : 'Запустить демонстрацию пайплайна');
+    window.dispatchEvent(new CustomEvent('noema:demo-run', { detail: value }));
+  }
+
+  function stopSimulation() {
+    if (!running) return;
+    ++simRunId;
+    setRunning(false);
+    LIVE_DOM.status.textContent = 'ОСТАНОВЛЕНО';
+    LIVE_DOM.status.className = 'text-[#94A3B8]';
+    LIVE_DOM.eventLog.textContent = 'Демонстрация остановлена. Можно запустить снова.';
+  }
 
   function applyConnectomeEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
@@ -41,10 +61,21 @@
     if (ev.mcts_summary) LIVE_DOM.mctsInfo.textContent = ev.mcts_summary;
     if (ev.judge_summary) LIVE_DOM.judgeCalib.textContent = ev.judge_summary;
     if (ev.message) LIVE_DOM.eventLog.textContent = ev.message;
+    // Keep the proof summary useful even when WebGL never initializes.
+    if (ev.z3_status) {
+      const sat = ev.z3_status === 'SAT';
+      LIVE_DOM.z3Badge.textContent = 'DEMO · ' + ev.z3_status;
+      LIVE_DOM.z3Badge.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold ' +
+        (sat ? 'bg-[#34D399]/15 text-[#34D399]' : 'bg-[#FB7185]/20 text-[#FDA4AF]');
+      LIVE_DOM.z3Details.className = 'mt-2 pt-1.5 border-t border-[#94A3B8]/15 text-[9.5px] leading-relaxed whitespace-pre-wrap ' +
+        (sat ? 'text-[#34D399]' : 'text-[#FDA4AF]');
+      LIVE_DOM.z3Details.textContent = sat ? ev.proof_note : 'Демо: ' + ev.unsat_core;
+    }
     window.dispatchEvent(new CustomEvent('noema:demo-stage', { detail: ev }));
   }
 
   async function runLocalDemoSimulation() {
+    if (running) stopSimulation();
     const currentRun = ++simRunId;
     const taskTitle = LIVE_DOM.input.value.trim() || 'FastAPI service';
     for (const field of [LIVE_DOM.routerArm, LIVE_DOM.mksScore, LIVE_DOM.mctsInfo, LIVE_DOM.judgeCalib]) {
@@ -64,13 +95,13 @@
       { cluster: 5, judge_summary: 'sim: calibrated', message: '[DEMO N-05] Walkthrough complete (offline browser sim)' }
     ];
 
-    window.dispatchEvent(new CustomEvent('noema:demo-run', { detail: true }));
+    setRunning(true);
     for (let i = 0; i < stages.length; i++) {
       await new Promise(r => setTimeout(r, i === 0 ? 60 : 980));
       if (currentRun !== simRunId) return;
       applyConnectomeEvent(stages[i]);
     }
-    window.dispatchEvent(new CustomEvent('noema:demo-run', { detail: false }));
+    setRunning(false);
     LIVE_DOM.status.textContent = 'DEMO DONE';
     LIVE_DOM.status.className = 'text-[#94A3B8]';
   }
@@ -80,6 +111,11 @@
     LIVE_DOM.btnRun.focus({ preventScroll: true });
     runLocalDemoSimulation();
   });
-  LIVE_DOM.btnRun.addEventListener('click', runLocalDemoSimulation);
-  LIVE_DOM.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runLocalDemoSimulation(); });
+  LIVE_DOM.btnRun.addEventListener('click', () => {
+    if (running) stopSimulation();
+    else runLocalDemoSimulation();
+  });
+  LIVE_DOM.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) runLocalDemoSimulation();
+  });
 })();

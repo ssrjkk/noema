@@ -155,3 +155,13 @@ def test_product_links_and_walkthrough_are_independent_of_webgl() -> None:
     assert 'aria-current="location"' in html
     assert "Z3 подтверждает только закодированные ограничения" in html
     assert "https://github.com/ssrjkk/noema/actions" in html
+
+
+def test_walkthrough_has_independent_verdict_and_stop_control() -> None:
+    html = _page("index.html")
+    demo = _page("pipeline-demo.js")
+    assert 'maxlength="120"' in html
+    assert "function stopSimulation()" in demo
+    assert "if (currentRun !== simRunId) return;" in demo
+    assert "LIVE_DOM.z3Badge.textContent" in demo
+    assert "LIVE_DOM.z3Details.textContent" in demo

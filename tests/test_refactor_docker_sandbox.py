@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from noema.sandbox.docker import PluginSandbox, SandboxConfig, SandboxResult
-from noema.sandbox.process import OutputLimitExceeded
+from noema.sandbox.process import OutputLimitExceededError
 
 
 @pytest.fixture(autouse=True)
@@ -249,7 +249,7 @@ async def test_output_overflow_removes_named_container(tmp_path, monkeypatch):
     spawn = AsyncMock(side_effect=[proc, cleanup])
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(
-        "noema.sandbox.docker.collect_output", AsyncMock(side_effect=OutputLimitExceeded)
+        "noema.sandbox.docker.collect_output", AsyncMock(side_effect=OutputLimitExceededError)
     )
     result = await PluginSandbox()._run_container(tmp_path, {})
     assert not result.success
