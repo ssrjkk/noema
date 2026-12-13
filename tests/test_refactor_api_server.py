@@ -170,7 +170,7 @@ async def test_health_endpoint(monkeypatch):
     result = await srv.health()
     assert result.status == "ok"
     assert result.version == srv.__version__
-    assert result.db == "ok"
+    assert result.db == "not_checked"
     assert result.workers["workers_busy"] == 1
 
 
@@ -193,7 +193,7 @@ async def test_readiness_ok(monkeypatch):
     )
     result = await srv.readiness()
     assert result.ready is True
-    assert result.checks["llm"] == "ok"
+    assert result.checks["llm"] == "configured"
     assert result.checks["workers"] == "ok"
 
 
@@ -370,3 +370,17 @@ async def test_record_task_cost_tolerates_tracker_failure():
     req = _request()
     req.app.state.cost_tracker = _BrokenTracker()
     await srv._record_task_cost(req, "tenA", "task-1", _usage_with_tokens(100))
+
+
+async def test_readiness_open_provider_circuit(monkeypatch):
+    monkeypatch.setattr(
+        srv,
+        "_get_noema",
+        lambda: SimpleNamespace(
+            llm=SimpleNamespace(name="openai", available_for_requests=False),
+            worker_pool=SimpleNamespace(stats={"workers_busy": 0, "workers_total": 4}),
+        ),
+    )
+    result = await srv.readiness()
+    assert not result.ready
+    assert result.checks["llm"] == "circuit_open"

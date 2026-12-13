@@ -454,14 +454,17 @@ async def validation_exception_handler(
 @router.get("/health", response_model=HealthResponse, tags=["ops"])
 async def health() -> HealthResponse:
     """Liveness probe — always 200 if process is alive."""
-    noema = _get_noema()
+    try:
+        workers = _get_noema().worker_pool.stats
+    except HTTPException:
+        workers = {}
     return HealthResponse(
         status="ok",
         version=__version__,
         uptime_s=round(time.monotonic() - _start_time, 1),
-        db="ok",
+        db="not_checked",
         llm=settings.llm.provider,
-        workers=noema.worker_pool.stats,
+        workers=workers,
     )
 
 
@@ -471,17 +474,18 @@ async def metrics() -> Response:
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@router.get("/ready", response_model=ReadinessResponse, tags=["ops"])
 async def readiness() -> ReadinessResponse:
-    """Readiness probe — verifies all dependencies."""
+    """Check local engine admission; provider connectivity is not probed here."""
     checks: dict[str, str] = {}
     ready = True
 
     # Check LLM
     try:
-        provider = _get_noema().llm.name
-        if provider:
-            checks["llm"] = "ok"
+        llm = _get_noema().llm
+        if llm.name:
+            available = getattr(llm, "available_for_requests", True) is not False
+            checks["llm"] = "configured" if available else "circuit_open"
+            ready = ready and available
         else:
             checks["llm"] = "no_provider"
             ready = False
@@ -501,6 +505,46 @@ async def readiness() -> ReadinessResponse:
         checks["workers"] = "ok"
 
     return ReadinessResponse(ready=ready, checks=checks)
+
+
+async def _readiness_dependencies(request: Request) -> dict[str, str]:
+    async def database() -> str:
+        db = getattr(request.app.state, "db", None)
+        if db is None:
+            return "unavailable"
+        try:
+            return "ok" if await asyncio.wait_for(db.health_check(), timeout=2.0) else "error"
+        except Exception:
+            return "error"
+
+    async def redis_health() -> str:
+        try:
+            import redis.asyncio as aioredis
+
+            client = aioredis.from_url(
+                get_settings().redis.url, socket_timeout=2.0, socket_connect_timeout=2.0
+            )
+            try:
+                return "ok" if await asyncio.wait_for(client.ping(), timeout=2.0) else "error"
+            finally:
+                await asyncio.wait_for(client.aclose(), timeout=1.0)
+        except Exception:
+            return "error"
+
+    db_status, redis_status = await asyncio.gather(database(), redis_health())
+    return {"db": db_status, "redis": redis_status}
+
+
+@router.get("/ready", response_model=ReadinessResponse, tags=["ops"])
+async def readiness_endpoint(request: Request, response: Response) -> ReadinessResponse:
+    """Readiness includes local admission and bounded infrastructure probes."""
+    result = await readiness()
+    dependencies = await _readiness_dependencies(request)
+    result.checks.update(dependencies)
+    result.ready = result.ready and all(status == "ok" for status in dependencies.values())
+    if not result.ready:
+        response.status_code = 503
+    return result
 
 
 @router.post("/think", response_model=SolutionResponse, tags=["reasoning"])

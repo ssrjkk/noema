@@ -77,7 +77,12 @@
   async function runLocalDemoSimulation() {
     if (running) stopSimulation();
     const currentRun = ++simRunId;
-    const taskTitle = LIVE_DOM.input.value.trim() || 'FastAPI service';
+    const precision = LIVE_DOM.input.value === 'precision';
+    const scenario = precision
+      ? { title: 'Точное целое', min: 9007199254740992n, max: 9007199254740992n,
+          candidates: [9007199254740993n], explanation: 'Кандидат превышает точную границу на 1.' }
+      : { title: 'Квота запросов', min: 0n, max: 100n,
+          candidates: [120n, 80n], explanation: 'После отклонения проверяется второй кандидат.' };
     for (const field of [LIVE_DOM.routerArm, LIVE_DOM.mksScore, LIVE_DOM.mctsInfo, LIVE_DOM.judgeCalib]) {
       field.textContent = '—';
       field.className = 'text-[#94A3B8] font-semibold';
@@ -87,13 +92,29 @@
     LIVE_DOM.status.className = 'text-[#38BDF8]';
 
     const stages = [
-      { cluster: 1, router_arm: 'sim: local-7b', message: `[DEMO N-01] Simulated route for "${taskTitle.slice(0, 24)}..."` },
-      { cluster: 2, message: '[DEMO N-02] Simulated bi-temporal RRF memory lookup' },
-      { cluster: 3, mcts_summary: 'sim: DAG expand', message: '[DEMO N-03] Simulated ChainOfThought DAG synthesis' },
-      { cluster: 4, z3_status: 'UNSAT', mks_label: 'sim: weak', mks_ok: false, unsat_core: 'sim: divisor=0 counterexample -> refine', message: '[DEMO N-04] Simulated Z3 UNSAT block -> refining patch' },
-      { cluster: 4, z3_status: 'SAT', mks_label: 'sim: pass', mks_ok: true, mcts_summary: 'sim: 1 refine', proof_note: 'Demo Simulation: SAT (not live Z3)\nRun pytest / noema CLI for real verification.', message: '[DEMO N-04] Simulated Z3 SAT after refine loop' },
-      { cluster: 5, judge_summary: 'sim: calibrated', message: '[DEMO N-05] Walkthrough complete (offline browser sim)' }
+      { cluster: 1, router_arm: 'illustration', message: scenario.title + ': выбран пример контракта.' },
+      { cluster: 2, message: 'Границы: ' + scenario.min + ' ≤ x ≤ ' + scenario.max },
+      { cluster: 3, mcts_summary: 'example candidates', message: scenario.explanation }
     ];
+    for (const candidate of scenario.candidates) {
+      const valid = candidate >= scenario.min && candidate <= scenario.max;
+      const detail = candidate + (valid ? ' входит в диапазон.' : ' не входит в диапазон.');
+      stages.push({
+        cluster: 4, z3_status: valid ? 'SAT' : 'UNSAT',
+        mks_label: valid ? 'example: pass' : 'example: reject', mks_ok: valid,
+        unsat_core: detail,
+        proof_note: detail + ' Локальное сравнение BigInt; не результат Z3.',
+        message: detail
+      });
+    }
+    const accepted = scenario.candidates.some(x => x >= scenario.min && x <= scenario.max);
+    stages.push({
+      cluster: accepted ? 5 : 4,
+      judge_summary: 'not run',
+      message: accepted
+        ? 'Пример пройден. Docker и Judge не запускались.'
+        : 'Пример отклонён. Код не исполнялся.'
+    });
 
     setRunning(true);
     for (let i = 0; i < stages.length; i++) {
@@ -102,7 +123,7 @@
       applyConnectomeEvent(stages[i]);
     }
     setRunning(false);
-    LIVE_DOM.status.textContent = 'DEMO DONE';
+    LIVE_DOM.status.textContent = accepted ? 'EXAMPLE PASSED' : 'EXAMPLE REJECTED';
     LIVE_DOM.status.className = 'text-[#94A3B8]';
   }
 
@@ -115,7 +136,8 @@
     if (running) stopSimulation();
     else runLocalDemoSimulation();
   });
-  LIVE_DOM.input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) runLocalDemoSimulation();
+  LIVE_DOM.input.addEventListener('change', () => {
+    stopSimulation();
+    LIVE_DOM.eventLog.textContent = 'Пример выбран. Нажмите ПУСК.';
   });
 })();

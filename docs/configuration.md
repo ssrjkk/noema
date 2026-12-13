@@ -243,7 +243,7 @@ environment is a separate execution path and is not covered by this limit yet.
 ### Development deployment and request limits
 
 Compose now publishes its host ports on loopback only and requires a nonempty
-`NOEMA_API_KEY` in the Compose interpolation environment. Use that key in
+`NOEMA_API__API_KEY` in the Compose interpolation environment. Use that key in
 `X-API-Key` requests. Do not expose the development server or databases directly.
 Tenant credentials are deny-by-default; only the reviewed GET feature route
 is available beyond public endpoints while shared engine state is not isolated.
@@ -269,3 +269,8 @@ does not generate positive LinUCB training feedback.
 The code-validation Docker stages now use the same bounded stream collection
 and named-container cleanup as plugin execution. Cleanup is attempted on
 timeout, cancellation, or output overflow; daemon confirmation remains necessary.
+
+`GET /health` is a liveness check: DB is explicitly not checked. `GET /ready`
+returns HTTP 503 when worker admission, the local provider circuit, PostgreSQL
+or Redis is unavailable. Provider configuration and circuit admission are not
+a live provider API probe. Use diagnostics for further investigation.

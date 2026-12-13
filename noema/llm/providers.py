@@ -78,6 +78,11 @@ class BaseLLMProvider(abc.ABC):
     @abc.abstractmethod
     def model_name(self) -> str: ...
 
+    @property
+    def available_for_requests(self) -> bool:
+        """Local circuit admission only; does not call or charge the provider."""
+        return self._resilient.circuit.state.value != "open"
+
     @abc.abstractmethod
     async def _complete(
         self,

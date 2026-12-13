@@ -23,8 +23,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
   <meta name="theme-color" content="#04070D">
   <link rel="canonical" href="https://ssrjkk.github.io/noema/">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous" integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"></script>
+  <link rel="stylesheet" href="./showcase.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -368,12 +367,15 @@ Interactive browser showcase (not live Z3).</pre>
 
     <div class="mb-3 p-2.5 bg-[#04070D]/90 rounded-lg border border-[#38BDF8]/25">
       <div class="flex items-center justify-between text-[9.5px] text-[#94A3B8] mb-1.5">
-        <span class="text-[#38BDF8] font-semibold">PIPELINE WALKTHROUGH (SIM)</span>
+        <span class="text-[#38BDF8] font-semibold">ПРИМЕРЫ КОНТРАКТОВ · OFFLINE</span>
         <span id="sseStatusBadge" role="status" class="text-[#94A3B8]">IDLE</span>
       </div>
       <div class="flex gap-1.5 mb-2">
-        <input id="liveTaskInput" type="text" maxlength="120" aria-label="Название демо-задачи" value="Rate-limited FastAPI auth + Z3 quota guard"
-          class="w-full px-2 py-1 rounded-md bg-[#0A101D] border border-[#94A3B8]/20 text-[10px] text-[#F4F7FB] focus:outline-none focus:border-[#38BDF8]" />
+        <select id="liveTaskInput" aria-label="Пример формального контракта"
+          class="w-full px-2 py-1 rounded-md bg-[#0A101D] border border-[#94A3B8]/20 text-[10px] text-[#F4F7FB] focus:border-[#38BDF8]">
+          <option value="quota">Квота: 0–100 запросов</option>
+          <option value="precision">Точность: 2⁵³ + 1</option>
+        </select>
         <button id="btnRunLiveThink" class="ctrl-btn active px-2.5 py-1 text-[10px]" aria-label="Запустить демонстрацию пайплайна" aria-pressed="false">ПУСК</button>
       </div>
       <div class="grid grid-cols-2 gap-1.5 text-[9.5px]">
@@ -395,7 +397,7 @@ Interactive browser showcase (not live Z3).</pre>
         </div>
       </div>
       <div id="sseEventLog" role="log" aria-live="polite" class="mt-1.5 text-[11px] leading-relaxed text-[#94A3B8] break-words">
-        Offline showcase · Click SIM to animate N-01 to N-05
+        Выберите пример. Сравнение целых чисел выполняется в браузере; остальные этапы — иллюстрация, не запуск LLM или Z3.
       </div>
     </div>
 
@@ -543,6 +545,7 @@ Interactive browser showcase (not live Z3).</pre>
   </nav>
 
   <script src="./pipeline-demo.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous" integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"></script>
   <script>
   (() => {
     const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

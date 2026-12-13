@@ -160,8 +160,17 @@ def test_product_links_and_walkthrough_are_independent_of_webgl() -> None:
 def test_walkthrough_has_independent_verdict_and_stop_control() -> None:
     html = _page("index.html")
     demo = _page("pipeline-demo.js")
-    assert 'maxlength="120"' in html
+    assert '<select id="liveTaskInput"' in html
+    assert 'value="precision"' in html
+    assert "9007199254740993n" in demo
     assert "function stopSimulation()" in demo
     assert "if (currentRun !== simRunId) return;" in demo
     assert "LIVE_DOM.z3Badge.textContent" in demo
     assert "LIVE_DOM.z3Details.textContent" in demo
+
+
+def test_showcase_uses_local_stylesheet_not_runtime_tailwind() -> None:
+    html = _page("index.html")
+    assert 'href="./showcase.css"' in html
+    assert "cdn.tailwindcss.com" not in html
+    assert ".grid" in _page("showcase.css")

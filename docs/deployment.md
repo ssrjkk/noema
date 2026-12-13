@@ -27,7 +27,9 @@ docker run -d \
 Full stack with PostgreSQL 16 and Redis 7:
 
 ```bash
-docker compose up -d
+cp compose.env.example compose.env
+# Set strong passwords and NOEMA_API__API_KEY in compose.env before starting.
+docker compose --env-file compose.env up -d
 ```
 
 This starts:
@@ -98,7 +100,7 @@ Import from `deploy/postman/`:
 All deployments should configure the built-in health endpoints:
 
 - `/health` — liveness probe (always 200 when alive)
-- `/ready` — readiness probe (checks LLM provider and worker pool)
+- `/ready` — readiness probe (worker admission, local provider circuit, PostgreSQL and Redis; HTTP 503 on failure)
 - `/health/infra` — infrastructure health (Redis, PostgreSQL degradation status)
 
 Default Docker health check interval: 30s, timeout: 5s, retries: 3, start period: 10s.

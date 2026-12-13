@@ -174,14 +174,26 @@ class TestHealth:
         assert body["status"] == "ok"
         assert body["version"] == __version__
         assert "uptime_s" in body
-        assert body["db"] == "ok"
+        assert body["db"] == "not_checked"
 
     def test_ready_endpoint(self, client, mock_noema):
-        resp = client.get("/ready")
+        with patch(
+            "noema.api.server._readiness_dependencies",
+            AsyncMock(return_value={"db": "ok", "redis": "ok"}),
+        ):
+            resp = client.get("/ready")
         assert resp.status_code == 200
-        body = resp.json()
-        assert "ready" in body
-        assert "checks" in body
+        assert resp.json()["ready"] is True
+
+    def test_readiness_dependency_failure_returns_503(self, client, mock_noema):
+        with patch(
+            "noema.api.server._readiness_dependencies",
+            AsyncMock(return_value={"db": "error", "redis": "ok"}),
+        ):
+            resp = client.get("/ready")
+        assert resp.status_code == 503
+        assert resp.json()["ready"] is False
+        assert resp.json()["checks"]["db"] == "error"
 
 
 # ─── Think Endpoints ────────────────────────────────────────────────────────
