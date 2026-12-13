@@ -240,3 +240,22 @@ async def test_master_key_can_access_admin_in_multi_tenant_mode(call_next):
             _make_request("/admin/metrics", {"X-API-Key": "master"}), call_next
         )
     assert resp.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path", ["/think", "/api/v1/think/detail", "/tasks/enqueue", "/knowledge/search"]
+)
+async def test_shared_engine_routes_fail_closed_for_tenant_keys(call_next, path):
+    settings = MagicMock()
+    settings.api.api_key_header = "X-API-Key"
+    settings.api.api_key.get_secret_value.return_value = "master"
+    binding = MagicMock()
+    binding.key.get_secret_value.return_value = "tenant-key"
+    binding.tenant_id = "tenant-a"
+    settings.api.api_keys = [binding]
+    mw = APIKeyAuthMiddleware(MagicMock())
+
+    with patch("noema.api.auth.get_settings", return_value=settings):
+        resp = await mw.dispatch(_make_request(path, {"X-API-Key": "tenant-key"}), call_next)
+    assert resp.status_code == 503
+    call_next.assert_not_awaited()

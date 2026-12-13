@@ -370,7 +370,7 @@ async def _task_guard(
     the active task while it runs, and guarantees the task is untracked and the
     tenant context reset even on error.
     """
-    tenant_id = request.headers.get("x-tenant-id") or get_tenant_id() or "default"
+    tenant_id = get_tenant_id() or "default"
     token = set_tenant_id(tenant_id)
     quota: QuotaManager | None = getattr(request.app.state, "quota_manager", None)
     tracked = False
@@ -383,9 +383,11 @@ async def _task_guard(
     except QuotaExceededError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
     finally:
-        if quota is not None and tracked:
-            await quota.untrack_active_task(tenant_id, task_id)
-        reset_tenant_id(token)
+        try:
+            if quota is not None and tracked:
+                await quota.untrack_active_task(tenant_id, task_id)
+        finally:
+            reset_tenant_id(token)
 
 
 async def _record_task_cost(
@@ -447,7 +449,7 @@ async def health() -> HealthResponse:
     noema = _get_noema()
     return HealthResponse(
         status="ok",
-        version="1.0.0",
+        version=__version__,
         uptime_s=round(time.monotonic() - _start_time, 1),
         db="ok",
         llm=settings.llm.provider,
@@ -686,16 +688,24 @@ async def think_stream(request: TaskRequest, http_request: Request) -> Streaming
                         "summary": "Task was cancelled",
                     }
                 )
-            except Exception as e:
-                await step_queue.put({"type": "error", "message": str(e)})
+            except HTTPException as exc:
+                await step_queue.put({"type": "error", "message": str(exc.detail)})
+            except Exception as exc:
+                log.warning("think_stream_failed", error_type=type(exc).__name__)
+                await step_queue.put({"type": "error", "message": "Task execution failed"})
 
-        asyncio.create_task(run_think())
-
-        while True:
-            data = await step_queue.get()
-            yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
-            if data["type"] in ("complete", "error"):
-                break
+        runner = asyncio.create_task(run_think())
+        try:
+            while True:
+                data = await step_queue.get()
+                yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+                if data["type"] in ("complete", "error"):
+                    break
+        finally:
+            if not runner.done():
+                runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await runner
 
     return StreamingResponse(
         event_stream(),

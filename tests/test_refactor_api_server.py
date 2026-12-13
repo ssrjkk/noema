@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 import noema.api.server as srv
 from noema.billing.quotas import QuotaExceededError
-from noema.context import get_tenant_id
+from noema.context import get_tenant_id, reset_tenant_id, set_tenant_id
 from noema.core.types import Task, TaskComplexity
 
 
@@ -251,11 +251,14 @@ async def test_task_guard_default_tenant_no_quota():
 
 
 @pytest.mark.asyncio
-async def test_task_guard_header_tenant():
-    before = get_tenant_id()
-    async with srv._task_guard(_request(**{"x-tenant-id": "tenA"}), "task-1") as tenant:
-        assert tenant == "tenA"
-    assert get_tenant_id() == before
+async def test_task_guard_ignores_untrusted_tenant_header():
+    token = set_tenant_id("authenticated")
+    try:
+        async with srv._task_guard(_request(**{"x-tenant-id": "tenA"}), "task-1") as tenant:
+            assert tenant == "authenticated"
+        assert get_tenant_id() == "authenticated"
+    finally:
+        reset_tenant_id(token)
 
 
 @pytest.mark.asyncio
@@ -292,10 +295,14 @@ async def test_task_guard_tracks_and_untracks():
             self.untracked.append((tenant_id, task_id))
 
     quota = _Quota()
-    req = _request(**{"x-tenant-id": "tenA"})
+    req = _request()
     req.app.state.quota_manager = quota
-    async with srv._task_guard(req, "task-9") as tenant:
-        assert tenant == "tenA"
+    token = set_tenant_id("tenA")
+    try:
+        async with srv._task_guard(req, "task-9") as tenant:
+            assert tenant == "tenA"
+    finally:
+        reset_tenant_id(token)
     assert quota.tracked == [("tenA", "task-9")]
     assert quota.untracked == [("tenA", "task-9")]
 

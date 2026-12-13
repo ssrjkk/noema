@@ -74,6 +74,19 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                         status_code=403,
                         content={"error": "admin_required", "message": "Master API key required"},
                     )
+                # The server and ARQ worker currently share mutable engine stores.
+                # Do not let a tenant credential reach another tenant's memory or
+                # global task/experiment/webhook state until engines are isolated.
+                if path == "/think" or path.startswith(
+                    ("/think/", "/tasks/", "/knowledge/", "/experiments", "/webhooks/", "/grid")
+                ):
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "error": "tenant_isolation_unavailable",
+                            "message": "This operation requires an isolated Noema deployment",
+                        },
+                    )
                 token = set_tenant_id(tenant_id)
                 try:
                     return await call_next(request)

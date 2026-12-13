@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
+from noema.context import get_tenant_id
 from noema.logging import get_logger
 
 if TYPE_CHECKING:
@@ -27,23 +28,25 @@ class CancellationManager:
     """
 
     def __init__(self) -> None:
-        self._tasks: dict[str, asyncio.Task] = {}
+        self._tasks: dict[tuple[str, str], asyncio.Task] = {}
 
     async def execute_with_cancellation(self, task_id: str, coro: Coroutine[Any, Any, Any]) -> Any:
-        if task_id in self._tasks:
+        key = (get_tenant_id(), task_id)
+        if key in self._tasks:
+            coro.close()
             raise RuntimeError(f"Task {task_id} already in progress")
         task = asyncio.create_task(coro, name=task_id)
-        self._tasks[task_id] = task
+        self._tasks[key] = task
         try:
             return await task
         except asyncio.CancelledError:
             log.info("task_cancelled_by_user", task_id=task_id)
             raise CancelledTaskError(f"Task {task_id} was cancelled") from None
         finally:
-            self._tasks.pop(task_id, None)
+            self._tasks.pop(key, None)
 
     def cancel(self, task_id: str) -> bool:
-        task = self._tasks.get(task_id)
+        task = self._tasks.get((get_tenant_id(), task_id))
         if task and not task.done():
             task.cancel()
             log.info("cancel_requested", task_id=task_id)
@@ -51,11 +54,13 @@ class CancellationManager:
         return False
 
     def get_active(self) -> list[str]:
-        return list(self._tasks.keys())
+        tenant = get_tenant_id()
+        return [task_id for owner, task_id in self._tasks if owner == tenant]
 
     def cancel_all(self) -> int:
         count = 0
-        for task_id in list(self._tasks.keys()):
-            if self.cancel(task_id):
+        for task in list(self._tasks.values()):
+            if not task.done():
+                task.cancel()
                 count += 1
         return count

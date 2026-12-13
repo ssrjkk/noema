@@ -187,3 +187,14 @@ requests than the shared sliding-window quota. Configure trusted proxies to incl
 only the reverse proxies you operate; the first untrusted address from the right
 of the forwarded chain is used. During Redis outages the limiter degrades to
 per-process counters, so a strict global quota requires Redis availability.
+
+
+### Shared-engine isolation boundary
+
+The HTTP server and ARQ worker currently reuse mutable engine stores. Tenant-bound
+credentials are therefore denied access to shared reasoning, task, knowledge,
+experiment, federation and webhook operations (HTTP 503) until those stores are
+isolated end to end. For production use a separate Noema instance and data directory
+per trust boundary, with its own master key. Do not expose a master key to tenants.
+The caller-supplied `X-Tenant-ID` header is not an authentication mechanism and
+does not override the identity bound to the API key.
