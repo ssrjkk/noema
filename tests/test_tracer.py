@@ -1,11 +1,13 @@
 """Tests for Tracer — OpenTelemetry-compatible tracing + Prompt Version Control."""
 
+import asyncio
 import json
 
 from noema.tracing.tracer import (
     TraceConfig,
     Tracer,
     TraceSpan,
+    collect_usage,
     get_tracer,
     reset_tracer,
 )
@@ -324,3 +326,41 @@ def test_prompt_stats():
     assert "p2" in stats
     assert stats["p1"]["shadow"] is True
     assert stats["p2"]["shadow"] is False
+
+
+async def test_parallel_usage_and_span_parents_are_isolated():
+    tracer = Tracer(TraceConfig(max_spans=1))
+    ready = asyncio.Event()
+
+    async def run(model, count):
+        with collect_usage() as usage:
+            root = tracer.start_span(model)
+            if model == "a":
+                await ready.wait()
+            else:
+                ready.set()
+                await asyncio.sleep(0)
+            span = tracer.trace_llm_call(
+                "provider", model, [], "", count + 2, 1, tokens_input=count, tokens_output=2
+            )
+            assert span.parent_id == root.span_id
+            assert root.parent_id == ""
+            tracer.end_span(root)
+            return usage
+
+    a, b = await asyncio.gather(run("a", 10), run("b", 20))
+    assert a == {("provider", "a"): (10, 2)}
+    assert b == {("provider", "b"): (20, 2)}
+    assert len(tracer.get_trace()) == 1
+    assert tracer.current_span_id == ""
+
+
+async def test_usage_includes_parallel_child_calls_and_ignores_cache_hits():
+    tracer = Tracer()
+
+    async def call(count):
+        tracer.trace_llm_call("p", "m", [], "", count, 1)
+
+    with collect_usage() as usage:
+        await asyncio.gather(call(10), call(20), call(0))
+    assert usage == {("p", "m"): (30, 0)}

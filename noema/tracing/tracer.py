@@ -5,13 +5,32 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from noema.logging import get_logger
 from noema.security.redactor import redact_text
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 log = get_logger(__name__)
+
+UsageTotals = dict[tuple[str, str], tuple[int, int]]
+_usage: ContextVar[UsageTotals | None] = ContextVar("llm_usage", default=None)
+
+
+@contextmanager
+def collect_usage() -> Iterator[UsageTotals]:
+    """Collect provider usage across child tasks without global history deltas."""
+    totals: UsageTotals = {}
+    token = _usage.set(totals)
+    try:
+        yield totals
+    finally:
+        _usage.reset(token)
 
 
 @dataclass
@@ -82,7 +101,7 @@ class Tracer:
         # can filter by trace_id.
         self._trace_id = uuid.uuid4().hex[:16]
         self._spans: list[TraceSpan] = []
-        self._stack: list[TraceSpan] = []
+        self._active: ContextVar[tuple[TraceSpan, ...]] = ContextVar("active_spans", default=())
         self._prompt_registry: dict[str, PromptVersion] = {}
         if self.config.export_endpoint:
             from noema.observability.otlp import start_otlp_exporter
@@ -97,6 +116,10 @@ class Tracer:
         return self._trace_id
 
     # ── Prompt Version Control ────────────────────────────────────
+
+    @property
+    def _stack(self) -> list[TraceSpan]:
+        return list(self._active.get())
 
     @property
     def current_span_id(self) -> str:
@@ -181,7 +204,7 @@ class Tracer:
             start_epoch_ns=time.time_ns(),
             attributes=attributes or {},
         )
-        self._stack.append(span)
+        self._active.set((*self._active.get(), span))
         return span
 
     def end_span(
@@ -190,18 +213,13 @@ class Tracer:
         status: str = "ok",
         error: str = "",
     ) -> TraceSpan:
-        if not self._stack:
+        stack = self._active.get()
+        if not stack:
             return TraceSpan()
-        if span is None:
-            s = self._stack.pop()
-        else:
-            s = span
-            # Pop the matching span (top-most occurrence) so the stack never
-            # grows when callers pass explicit spans.
-            for i in range(len(self._stack) - 1, -1, -1):
-                if self._stack[i] is span:
-                    del self._stack[i]
-                    break
+        s = span if span is not None else stack[-1]
+        if not any(active is s for active in stack):
+            return TraceSpan()
+        self._active.set(tuple(active for active in stack if active is not s))
         s.end_time = time.monotonic()
         s.end_epoch_ns = time.time_ns()
         s.duration_ms = (s.end_time - s.start_time) * 1000
@@ -243,6 +261,16 @@ class Tracer:
         tokens_input: int | None = None,
         tokens_output: int | None = None,
     ) -> TraceSpan:
+        totals = _usage.get()
+        if totals is not None and tokens_used > 0:
+            # Some providers return only a total. Preserve that usage, while
+            # retaining the input/output split whenever it is available.
+            output_count = max(0, tokens_output or 0)
+            input_count = max(0, tokens_input or 0, tokens_used - output_count)
+            key = (provider, model)
+            previous_input, previous_output = totals.get(key, (0, 0))
+            totals[key] = (previous_input + input_count, previous_output + output_count)
+
         attrs: dict[str, Any] = {
             "llm.provider": provider,
             "llm.model": model,

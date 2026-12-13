@@ -20,6 +20,7 @@ from redis.asyncio import Redis
 from noema.context import reset_tenant_id, set_tenant_id
 from noema.core.engine import NoemaEngine
 from noema.core.types import Task, TaskComplexity
+from noema.tracing.tracer import collect_usage
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -181,26 +182,25 @@ async def _think_task(ctx: dict, task_data: dict) -> dict:
         tags=task_data.get("tags", []),
         requirements=task_data.get("requirements", []),
     )
-    before = noema.tracer.get_stats()
     try:
-        solution, thought = await noema.think(task)
-        after = noema.tracer.get_stats()
+        with collect_usage() as usage:
+            solution, thought = await noema.think(task)
         if ledger is not None:
-            model = task_data.get("model", "") or noema.llm.model_name
-            tokens_input = int(after.get("tokens_input", 0) - before.get("tokens_input", 0))
-            tokens_output = int(after.get("tokens_output", 0) - before.get("tokens_output", 0))
-            ledger.record(
-                node_id=ctx.get("node_id", ""),
-                task_id=solution.task_id,
-                kind="solution",
-                provider=task_data.get("provider", ""),
-                model=model,
-                input_tokens=tokens_input,
-                output_tokens=tokens_output,
-                cost_usd=calculate_cost(model, tokens_input, tokens_output) if model else 0.0,
-                artifact_ref=solution.id,
-                meta={"duration_ms": thought.duration_ms, "quality": solution.quality.value},
-            )
+            if not usage:
+                usage[(task_data.get("provider", ""), noema.llm.model_name)] = (0, 0)
+            for (provider, model), (tokens_input, tokens_output) in usage.items():
+                ledger.record(
+                    node_id=ctx.get("node_id", ""),
+                    task_id=solution.task_id,
+                    kind="solution",
+                    provider=provider,
+                    model=model,
+                    input_tokens=tokens_input,
+                    output_tokens=tokens_output,
+                    cost_usd=calculate_cost(model, tokens_input, tokens_output) if model else 0.0,
+                    artifact_ref=solution.id,
+                    meta={"duration_ms": thought.duration_ms, "quality": solution.quality.value},
+                )
         return {
             "status": "completed",
             "solution_id": solution.id,

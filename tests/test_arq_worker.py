@@ -16,6 +16,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from noema.context import get_tenant_id, reset_tenant_id, set_tenant_id
+from noema.tracing.tracer import Tracer
 from noema.workers.arq_worker import (
     HEARTBEAT_INTERVAL,
     HEARTBEAT_PREFIX,
@@ -103,9 +104,24 @@ def _make_noema(
     else:
         noema.think = AsyncMock()
     if stats_side_effect is not None:
-        noema.tracer.get_stats = MagicMock(side_effect=stats_side_effect)
-    else:
-        noema.tracer.get_stats = MagicMock(return_value={"tokens_input": 0, "tokens_output": 0})
+        # Simulate actual provider calls inside the task-local usage scope.
+        async def measured_think(*args, **kwargs):
+            before, after = stats_side_effect
+            input_count = after["tokens_input"] - before["tokens_input"]
+            output_count = after["tokens_output"] - before["tokens_output"]
+            Tracer().trace_llm_call(
+                "openai",
+                model_name,
+                [],
+                "",
+                input_count + output_count,
+                1,
+                tokens_input=input_count,
+                tokens_output=output_count,
+            )
+            return think_return
+
+        noema.think = AsyncMock(side_effect=measured_think)
     noema.llm.model_name = model_name
     return noema
 

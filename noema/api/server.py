@@ -65,11 +65,14 @@ from noema.observability.metrics import (
 from noema.observability.sentry import init_sentry
 from noema.resilience.cancellation import CancellationManager, CancelledTaskError
 from noema.resilience.graceful_degradation import GracefulDegradation
+from noema.tracing.tracer import collect_usage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from fastapi.exceptions import RequestValidationError
+
+    from noema.tracing.tracer import UsageTotals
 
 log = get_logger(__name__)
 
@@ -379,7 +382,11 @@ async def _task_guard(
             await quota.check_quota(tenant_id, estimated_input_tokens=estimated_input_tokens)
             await quota.track_active_task(tenant_id, task_id)
             tracked = True
-        yield tenant_id
+        with collect_usage() as usage:
+            try:
+                yield tenant_id
+            finally:
+                await _record_task_cost(request, tenant_id, task_id, usage)
     except QuotaExceededError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
     finally:
@@ -391,27 +398,27 @@ async def _task_guard(
 
 
 async def _record_task_cost(
-    request: Request, tenant_id: str, task_id: str, noema: NoemaEngine
+    request: Request, tenant_id: str, task_id: str, usage: UsageTotals
 ) -> None:
-    """Attribute a think() run's token spend to the tenant (economy of computation)."""
+    """Record only this task's measured usage, grouped by actual provider/model."""
     tracker: CostTracker | None = getattr(request.app.state, "cost_tracker", None)
     if tracker is None:
         return
-    total_tokens = int(noema.tracer.get_stats().get("total_tokens", 0) or 0)
-    if total_tokens <= 0:
-        return
-    try:
-        await tracker.record(
-            tenant_id=tenant_id,
-            task_id=task_id,
-            provider=noema.llm.name,
-            model=noema.llm.model_name,
-            input_tokens=total_tokens,
-            output_tokens=0,
-            step_name="think",
-        )
-    except Exception as e:
-        log.warning("cost_record_failed", error=str(e))
+    for (provider, model), (input_tokens, output_tokens) in usage.items():
+        if input_tokens + output_tokens <= 0:
+            continue
+        try:
+            await tracker.record(
+                tenant_id=tenant_id,
+                task_id=task_id,
+                provider=provider,
+                model=model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                step_name="think",
+            )
+        except Exception as e:
+            log.warning("cost_record_failed", error_type=type(e).__name__)
 
 
 @app.exception_handler(HTTPException)
@@ -509,7 +516,7 @@ async def think(request: TaskRequest, http_request: Request) -> SolutionResponse
     task_id = request.task_id or task.id
     async with _task_guard(
         http_request, task_id, estimated_input_tokens=_estimate_input_tokens(task)
-    ) as tenant_id:
+    ):
         t0 = time.monotonic()
         try:
             solution, thought = await _cancellation_mgr.execute_with_cancellation(
@@ -520,7 +527,6 @@ async def think(request: TaskRequest, http_request: Request) -> SolutionResponse
         except SandboxValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         elapsed = (time.monotonic() - t0) * 1000
-        await _record_task_cost(http_request, tenant_id, task_id, noema)
 
         log.info(
             "think_done",
@@ -560,7 +566,7 @@ async def think_detail(request: TaskRequest, http_request: Request) -> SolutionD
     task_id = request.task_id or task.id
     async with _task_guard(
         http_request, task_id, estimated_input_tokens=_estimate_input_tokens(task)
-    ) as tenant_id:
+    ):
         try:
             solution, thought = await _cancellation_mgr.execute_with_cancellation(
                 task_id, noema.think(task)
@@ -569,7 +575,6 @@ async def think_detail(request: TaskRequest, http_request: Request) -> SolutionD
             raise HTTPException(status_code=499, detail="Task cancelled by user") from None
         except SandboxValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
-        await _record_task_cost(http_request, tenant_id, task_id, noema)
 
     return SolutionDetailResponse(
         id=solution.id,
@@ -649,12 +654,11 @@ async def think_stream(request: TaskRequest, http_request: Request) -> Streaming
                     http_request,
                     request.task_id or task.id,
                     estimated_input_tokens=_estimate_input_tokens(task),
-                ) as tenant_id:
+                ):
                     solution, thought = await _cancellation_mgr.execute_with_cancellation(
                         request.task_id or task.id,
                         noema.think(task, on_step_start=on_step_start, on_step_end=on_step_end),
                     )
-                    await _record_task_cost(http_request, tenant_id, task.id, noema)
                     wd = get_webhook_dispatcher()
                     if wd:
                         await wd.emit(

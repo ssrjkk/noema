@@ -310,16 +310,13 @@ async def test_task_guard_tracks_and_untracks():
 # ── _record_task_cost ─────────────────────────────────────────────────────
 
 
-def _noema_with_tokens(total_tokens: int):
-    return SimpleNamespace(
-        llm=SimpleNamespace(name="fallback", model_name="model-x"),
-        tracer=SimpleNamespace(get_stats=lambda: {"total_tokens": total_tokens}),
-    )
+def _usage_with_tokens(total_tokens: int):
+    return {("fallback", "model-x"): (total_tokens, 0)}
 
 
 @pytest.mark.asyncio
 async def test_record_task_cost_no_tracker_is_noop():
-    await srv._record_task_cost(_request(), "tenA", "task-1", _noema_with_tokens(100))
+    await srv._record_task_cost(_request(), "tenA", "task-1", _usage_with_tokens(100))
 
 
 @pytest.mark.asyncio
@@ -334,7 +331,7 @@ async def test_record_task_cost_skips_zero_tokens():
     tracker = _Tracker()
     req = _request()
     req.app.state.cost_tracker = tracker
-    await srv._record_task_cost(req, "tenA", "task-1", _noema_with_tokens(0))
+    await srv._record_task_cost(req, "tenA", "task-1", _usage_with_tokens(0))
     assert tracker.records == []
 
 
@@ -350,7 +347,7 @@ async def test_record_task_cost_records_think_spend():
     tracker = _Tracker()
     req = _request()
     req.app.state.cost_tracker = tracker
-    await srv._record_task_cost(req, "tenA", "task-1", _noema_with_tokens(500))
+    await srv._record_task_cost(req, "tenA", "task-1", _usage_with_tokens(500))
     assert tracker.records == [
         {
             "tenant_id": "tenA",
@@ -372,4 +369,4 @@ async def test_record_task_cost_tolerates_tracker_failure():
 
     req = _request()
     req.app.state.cost_tracker = _BrokenTracker()
-    await srv._record_task_cost(req, "tenA", "task-1", _noema_with_tokens(100))
+    await srv._record_task_cost(req, "tenA", "task-1", _usage_with_tokens(100))
