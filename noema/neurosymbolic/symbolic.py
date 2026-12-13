@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 import time
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -69,14 +71,13 @@ def _to_num(value: Any) -> float | None:
     """Coerce an untrusted numeric-ish value to ``float`` or return ``None``."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
-    return None
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _coerce_int(value: Any, default: int) -> int:
@@ -265,7 +266,7 @@ def _coerce_value(var: Any, value: Any) -> Any:
         if isinstance(value, bool):
             return value
         if isinstance(value, (int, float)):
-            return bool(value)
+            return bool(value) if value in (0, 1) else None
         if isinstance(value, str):
             low = value.strip().lower()
             if low in {"true", "1", "yes", "on"}:
@@ -340,7 +341,10 @@ class SymbolicEngine:
         self._solver_pool: asyncio.Queue[Any] = asyncio.Queue(maxsize=10)
         self._initialized = False
         self._degraded = False
-        self._last_feedback = CEGISFeedback(verdict="UNKNOWN", reason="no verification run yet")
+        self._feedback: ContextVar[CEGISFeedback] = ContextVar(
+            "symbolic_feedback",
+            default=CEGISFeedback(verdict="UNKNOWN", reason="no verification run yet"),
+        )
 
         logger.info(
             "symbolic_engine_initialized",
@@ -355,7 +359,7 @@ class SymbolicEngine:
         Populated by :meth:`verify_solution`; lets the refine loop feed structured
         counterexamples back to the neural interface without a second solver pass.
         """
-        return self._last_feedback
+        return self._feedback.get()
 
     async def initialize(self) -> None:
         if self._initialized:
@@ -422,6 +426,9 @@ class SymbolicEngine:
             self._validate_task_structure(structured_task)
 
             reqs = structured_task.get("requirements", [])
+            consts = structured_task.get("constraints", [])
+            if len(reqs) + len(consts) > self.max_constraints:
+                raise ValueError("formal constraint limit exceeded")
             req_names = _unique_names(
                 [_sanitize_var_name(_candidate_name(r, i), f"req_{i}") for i, r in enumerate(reqs)]
             )
@@ -439,13 +446,13 @@ class SymbolicEngine:
                     graph.requirements.append(constraint)
                     graph.variables[constraint.name] = constraint.variable
 
-            consts = structured_task.get("constraints", [])
             const_names = _unique_names(
-                [
+                req_names
+                + [
                     _sanitize_var_name(_candidate_name(c, i), f"constraint_{i}")
                     for i, c in enumerate(consts)
                 ]
-            )
+            )[len(req_names) :]
             for const, name in zip(consts, const_names, strict=False):
                 if len(graph.constraints) >= self.max_constraints:
                     break
@@ -456,6 +463,8 @@ class SymbolicEngine:
                     graph.variables[constraint.name] = constraint.variable
 
             graph.goals = structured_task.get("goals", [])
+            graph.metadata["unformalized_requirements"] = len(reqs) - len(graph.requirements)
+            graph.metadata["unformalized_constraints"] = len(consts) - len(graph.constraints)
 
             logger.info(
                 "task_parsed",
@@ -486,16 +495,16 @@ class SymbolicEngine:
             human-readable reasons (empty when the solution is valid).
         """
         if not task_graph:
-            self._last_feedback = CEGISFeedback(
-                verdict="FAIL_CLOSED", reason="task_graph_not_initialized"
+            self._feedback.set(
+                CEGISFeedback(verdict="FAIL_CLOSED", reason="task_graph_not_initialized")
             )
             return False, ["task_graph_not_initialized"]
 
         # Fail closed: without Z3 there is no way to verify anything. Returning
         # True here would silently accept every candidate, so it must not happen.
         if self._degraded:
-            self._last_feedback = CEGISFeedback(
-                verdict="FAIL_CLOSED", reason="z3 unavailable; fail-closed"
+            self._feedback.set(
+                CEGISFeedback(verdict="FAIL_CLOSED", reason="z3 unavailable; fail-closed")
             )
             return False, ["symbolic_engine_unavailable_z3_not_installed"]
 
@@ -504,24 +513,30 @@ class SymbolicEngine:
                 # Track each requirement by name so an UNSAT contract yields an
                 # unsat_core (CEGIS feedback) instead of a bare verdict.
                 solver.set("unsat_core", True)
-                for req in task_graph.requirements:
-                    solver.assert_and_track(req.expression, req.name)
+                from z3 import FreshBool
+
+                tracked_names: dict[str, str] = {}
+                for req in (*task_graph.requirements, *task_graph.constraints):
+                    label = FreshBool("noema_requirement")
+                    tracked_names[str(label)] = req.name
+                    solver.assert_and_track(req.expression, label)
 
                 if not task_graph.requirements and not task_graph.constraints:
                     logger.warning(
                         "nothing_to_verify",
                         solution_keys=list(solution.keys()),
                     )
-                    self._last_feedback = CEGISFeedback(
-                        verdict="SAT", reason="no constraints to verify"
+                    self._feedback.set(
+                        CEGISFeedback(verdict="FAIL_CLOSED", reason="no formal constraints to verify")
                     )
-                    return True, []
+                    return False, ["no_formal_constraints"]
 
                 try:
-                    is_valid, violations = await asyncio.wait_for(
-                        self._check_and_extract(solver, solution, task_graph),
+                    is_valid, violations, feedback = await asyncio.wait_for(
+                        self._check_and_extract(solver, solution, task_graph, tracked_names),
                         timeout=self.verification_timeout,
                     )
+                    self._feedback.set(feedback)
                     return is_valid, violations
 
                 except TimeoutError:
@@ -530,8 +545,8 @@ class SymbolicEngine:
                         timeout=self.verification_timeout,
                         solution_keys=list(solution.keys()),
                     )
-                    self._last_feedback = CEGISFeedback(
-                        verdict="UNKNOWN", reason="verification timeout; unverified"
+                    self._feedback.set(
+                        CEGISFeedback(verdict="UNKNOWN", reason="verification timeout; unverified")
                     )
                     return False, ["verification_timeout"]
 
@@ -539,71 +554,82 @@ class SymbolicEngine:
             raise
         except Exception as e:
             logger.error("verification_failed", error=str(e), error_type=type(e).__name__)
-            self._last_feedback = CEGISFeedback(verdict="FAIL_CLOSED", reason=str(e))
+            self._feedback.set(CEGISFeedback(verdict="FAIL_CLOSED", reason=str(e)))
             return False, [f"verification_error: {str(e)}"]
 
     async def _check_and_extract(
-        self, solver: Any, solution: dict, task_graph: TaskGraph
-    ) -> tuple[bool, list[str]]:
-        """Run the candidate check, then extract CEGIS feedback from the same solver.
-
-        Both steps share one timeout budget so feedback extraction can never
-        outlive the verification deadline. The verdict comes from the unchanged
-        :meth:`_check_solution`; feedback is purely additive.
-        """
+        self, solver: Any, solution: dict, task_graph: TaskGraph, tracked_names: dict[str, str]
+    ) -> tuple[bool, list[str], CEGISFeedback]:
+        """Run checks with native Z3 deadlines and return task-local feedback."""
+        deadline = time.monotonic() + self.verification_timeout
+        solver.set(timeout=max(1, int(self.verification_timeout * 1000)))
         is_valid, violations = await self._check_solution(solver, solution, task_graph)
-        self._last_feedback = _extract_cegis_feedback(solver, is_valid, task_graph.variables)
-        return is_valid, violations
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or "solver_unknown" in violations:
+            return False, violations or ["verification_timeout"], CEGISFeedback(
+                verdict="UNKNOWN", reason="verification incomplete"
+            )
+        solver.set(timeout=max(1, int(remaining * 1000)))
+        feedback = _extract_cegis_feedback(solver, is_valid, task_graph.variables)
+        if feedback.unsat_core:
+            core = tuple(tracked_names.get(label, label) for label in feedback.unsat_core)
+            feedback = CEGISFeedback(verdict="UNSAT", unsat_core=core, reason=f"unsat_core: {core}")
+        if feedback.verdict == "UNKNOWN":
+            return False, ["solver_unknown"], feedback
+        return is_valid, violations, feedback
 
     async def verify_solution_with_feedback(
         self, solution: dict, task_graph: TaskGraph
     ) -> tuple[bool, list[str], CEGISFeedback]:
         """Verify and return structured CEGIS feedback alongside the verdict."""
         is_valid, violations = await self.verify_solution(solution, task_graph)
-        return is_valid, violations, self._last_feedback
+        return is_valid, violations, self.last_feedback
 
     async def _check_solution(
         self, solver: Any, solution: dict, task_graph: TaskGraph
     ) -> tuple[bool, list[str]]:
         """Check a candidate solution, failing closed on any uncertainty."""
-        from z3 import unsat
+        from z3 import sat, unsat
 
-        # The accumulated requirements must be satisfiable on their own, or no
-        # candidate value can ever be valid and we must not pretend otherwise.
+        deadline = time.monotonic() + self.verification_timeout
+
+        def check() -> Any:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            solver.set(timeout=max(1, int(remaining * 1000)))
+            return solver.check()
+
+        status = check()
+        if status == unsat:
+            return False, ["constraints_unsatisfiable"]
+        if status != sat:
+            return False, ["solver_unknown"]
+
+        matched = task_graph.variables.keys() & solution.keys()
+        if not matched:
+            return False, ["no_solution_variable_matched"]
+        missing = task_graph.variables.keys() - solution.keys()
+        if missing:
+            return False, [f"missing_requirement_{name}" for name in sorted(missing)]
+
+        # Keep every candidate binding in the same solver scope. Checking each
+        # binding independently permits mutually inconsistent assignments.
         solver.push()
         try:
-            if solver.check() == unsat:
-                return False, ["constraints_unsatisfiable"]
+            for name, var in task_graph.variables.items():
+                value = solution[name]
+                coerced = _coerce_value(var, value)
+                if coerced is None:
+                    return False, [f"requirement_{name}_uncheckable_value: value={value!r}"]
+                solver.add(var == coerced)
+                status = check()
+                if status == unsat:
+                    return False, [f"requirement_{name}_violated: value={value}"]
+                if status != sat:
+                    return False, ["solver_unknown"]
         finally:
             solver.pop()
-
-        checked = 0
-        for name, value in solution.items():
-            var = task_graph.variables.get(name)
-            if var is None:
-                continue
-
-            coerced = _coerce_value(var, value)
-            if coerced is None:
-                return False, [f"requirement_{name}_uncheckable_value: value={value!r}"]
-
-            solver.push()
-            try:
-                solver.add(var == coerced)
-                if solver.check() == unsat:
-                    return False, [f"requirement_{name}_violated: value={value}"]
-            finally:
-                solver.pop()
-            checked += 1
-
-        if checked == 0 and solution:
-            logger.warning(
-                "no_solution_variable_matched",
-                solution_keys=list(solution.keys()),
-                known_variables=list(task_graph.variables.keys()),
-            )
-            # Verification must not pass when nothing was actually checked.
-            return False, ["no_solution_variable_matched"]
 
         return True, []
 
@@ -616,6 +642,8 @@ class SymbolicEngine:
 
         if not isinstance(task["requirements"], list):
             raise ValueError("requirements must be a list")
+        if not isinstance(task.get("constraints", []), list):
+            raise ValueError("constraints must be a list")
 
     async def _parse_requirement(self, req: Any, name: str | None = None) -> Constraint | None:
         try:

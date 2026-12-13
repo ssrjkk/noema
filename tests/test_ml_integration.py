@@ -382,3 +382,47 @@ def test_train_calibrate_judge_malformed_sample_rejected(tmp_path: Path) -> None
     result = runner.invoke(train_app, ["calibrate-judge", "-i", str(src)])
     assert result.exit_code != 0
     assert "malformed sample" in result.output
+
+
+async def test_symbolic_rejects_jointly_inconsistent_candidate():
+    z3 = pytest.importorskip("z3")
+    from noema.neurosymbolic.symbolic import Constraint, TaskGraph
+
+    engine = await _symbolic_engine()
+    x, y = z3.Ints("x y")
+    graph = TaskGraph(
+        requirements=[Constraint("sum", x + y == 10, "joint relation")],
+        variables={"x": x, "y": y},
+    )
+    assert not (await engine.verify_solution({"x": 8, "y": 8}, graph))[0]
+    assert not (await engine.verify_solution({"x": 8}, graph))[0]
+    assert not (await engine.verify_solution({}, graph))[0]
+    assert (await engine.verify_solution({"x": 8, "y": 2}, graph))[0]
+
+
+async def test_symbolic_checks_constraints_and_rejects_empty_contract():
+    pytest.importorskip("z3")
+    from noema.neurosymbolic.symbolic import TaskGraph
+
+    engine = await _symbolic_engine()
+    graph = await engine.parse_task(
+        {"requirements": [], "constraints": [{"name": "flag", "condition": "must be true"}]}
+    )
+    assert not (await engine.verify_solution({"flag": False}, graph))[0]
+    assert (await engine.verify_solution({"flag": True}, graph))[0]
+    assert not (await engine.verify_solution({}, TaskGraph()))[0]
+
+
+async def test_symbolic_unknown_is_not_a_proof():
+    z3 = pytest.importorskip("z3")
+    from unittest.mock import MagicMock
+
+    from noema.neurosymbolic.symbolic import TaskGraph
+
+    engine = await _symbolic_engine()
+    solver = MagicMock()
+    solver.check.return_value = z3.unknown
+    graph = TaskGraph(variables={"x": z3.Int("x")})
+    valid, violations = await engine._check_solution(solver, {"x": 1}, graph)
+    assert not valid
+    assert violations == ["solver_unknown"]

@@ -208,3 +208,12 @@ passing verdict. Only for trusted local development, explicitly enable
 bubblewrap's host filesystem mount do not provide equivalent isolation.
 A failed static check blocks execution of the entire batch. Requested tests must
 actually pass; missing tests, failed tests and execution errors block the verdict.
+
+### Formal verification boundary
+
+A positive Z3 verdict requires a nonempty formal contract, every declared
+candidate variable, and jointly satisfiable bindings. Solver UNKNOWN is not a
+proof. Parsed boolean constraints are checked as boolean assertions; this does
+not prove the natural-language description or arbitrary generated code.
+Unformalized requirements are counted in task-graph metadata. A positive
+verdict covers only the encoded contract, not whole-program correctness.

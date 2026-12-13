@@ -106,6 +106,7 @@ def _make_fake_z3():
     fake.BoolRef = BoolRef
     fake.ArithRef = ArithRef
     fake.unsat = unsat
+    fake.sat = "sat"
     fake.Solver = MagicMock
     fake.Int = MagicMock(side_effect=lambda name: _Term(name))
     fake.Real = MagicMock(side_effect=lambda name: _Term(name))
@@ -194,7 +195,7 @@ class TestCoerceValue:
     def test_boolref_with_float(self):
         var, fake_z3 = self._bool_ref()
         with patch.dict(sys.modules, {"z3": fake_z3}):
-            assert _coerce_value(var, 3.14) is True
+            assert _coerce_value(var, 3.14) is None
             assert _coerce_value(var, 0.0) is False
 
     def test_boolref_with_string_true_variants(self):
