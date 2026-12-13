@@ -69,8 +69,7 @@ class ModelArm:
         if not self.arm_id or not self.provider or not self.model:
             raise ValueError("ModelArm identifiers must not be empty")
         if not all(
-            math.isfinite(v) and v >= 0
-            for v in (self.cost_per_1k_tokens_usd, self.avg_latency_sec)
+            math.isfinite(v) and v >= 0 for v in (self.cost_per_1k_tokens_usd, self.avg_latency_sec)
         ):
             raise ValueError("ModelArm cost and latency must be finite and non-negative")
 
@@ -154,9 +153,11 @@ class LinUCBModelRouter:
     ) -> None:
         if not arms:
             raise ValueError("LinUCBModelRouter requires at least one ModelArm")
-        if not all(
-            math.isfinite(v) and v >= 0 for v in (alpha, cost_weight, latency_weight)
-        ) or not math.isfinite(ridge_lambda) or ridge_lambda <= 0:
+        if (
+            not all(math.isfinite(v) and v >= 0 for v in (alpha, cost_weight, latency_weight))
+            or not math.isfinite(ridge_lambda)
+            or ridge_lambda <= 0
+        ):
             raise ValueError("Invalid LinUCB hyperparameters")
         seen_ids: set[str] = set()
         duplicates: set[str] = set()

@@ -564,9 +564,7 @@ class NoemaEngine:
                                     session_id=self.tracer.current_span_id,
                                     attempt=reflexion_attempt + 1,
                                     completed_steps=[n.name for n in cot.chain if n.name],
-                                    step_results={
-                                        n.name: n.response for n in cot.chain if n.name
-                                    },
+                                    step_results={n.name: n.response for n in cot.chain if n.name},
                                     token_budget_used=task_budget.used,
                                     context={"reflexion_state": reflexion_state.error_summary},
                                 )
