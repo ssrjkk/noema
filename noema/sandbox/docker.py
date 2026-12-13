@@ -9,12 +9,17 @@ import stat
 import sysconfig
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from noema.config.settings import get_settings
 from noema.logging import get_logger
+from noema.sandbox.process import OutputLimitExceeded, collect_output
+
+if TYPE_CHECKING:
+    from asyncio.subprocess import Process
 
 log = get_logger(__name__)
 
@@ -285,6 +290,40 @@ _emit(output)
                     return parsed
         return None
 
+    async def _stop_container(self, proc: Process, name: str) -> None:
+        """Reap the CLI and explicitly request removal of its named container."""
+        with contextlib.suppress(ProcessLookupError):
+            if proc.returncode is None:
+                proc.kill()
+        try:
+            async with asyncio.timeout(5):
+                # The process was killed; drain only residual pipe data.
+                await proc.communicate()
+        except (OSError, TimeoutError):
+            log.warning("sandbox_cli_cleanup_incomplete", container=name)
+
+        try:
+            cleanup = await asyncio.create_subprocess_exec(
+                "docker",
+                "rm",
+                "-f",
+                name,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                async with asyncio.timeout(10):
+                    if await cleanup.wait() != 0:
+                        log.warning("sandbox_container_removal_not_confirmed", container=name)
+            finally:
+                if cleanup.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        cleanup.kill()
+                    async with asyncio.timeout(5):
+                        await cleanup.wait()
+        except (OSError, TimeoutError):
+            log.warning("sandbox_container_removal_not_confirmed", container=name)
+
     async def _run_container(
         self,
         plugin_dir: Path,
@@ -298,10 +337,13 @@ _emit(output)
         (plugin_dir / _HOST_OUTPUT_DIR).mkdir(exist_ok=True)
         owner = plugin_dir.stat()
 
+        name = f"noema-plugin-{uuid.uuid4().hex}"
         cmd = [
             "docker",
             "run",
             "--rm",
+            "--name",
+            name,
             *_uid_flags(sysconfig.get_platform(), owner.st_uid, owner.st_gid),
             f"--memory={self.config.max_memory}",
             f"--cpus={self.config.max_cpus}",
@@ -349,20 +391,24 @@ _emit(output)
                 stderr=asyncio.subprocess.PIPE,
             )
 
+            completed = False
             try:
                 stdout, stderr = await asyncio.wait_for(
-                    proc.communicate(),
-                    timeout=self.config.timeout,
+                    collect_output(proc), timeout=self.config.timeout
                 )
+                completed = True
             except TimeoutError:
-                proc.kill()
-                await proc.wait()
                 return SandboxResult(
                     success=False,
                     error=f"Execution timed out after {self.config.timeout}s",
                     exit_code=-1,
                     timed_out=True,
                 )
+            except OutputLimitExceeded:
+                return SandboxResult(success=False, error="Sandbox output limit exceeded")
+            finally:
+                if not completed:
+                    await self._stop_container(proc, name)
 
             # Parse output
             output_data = self._read_result(plugin_dir, stdout)

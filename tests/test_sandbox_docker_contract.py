@@ -21,6 +21,14 @@ from noema.sandbox.docker import PluginSandbox, SandboxConfig, _uid_flags
 Mount = tuple[str, str, str]
 
 
+@pytest.fixture(autouse=True)
+def _mock_output_collection(monkeypatch):
+    async def collect(proc):
+        return await proc.communicate()
+
+    monkeypatch.setattr("noema.sandbox.docker.collect_output", collect)
+
+
 class _NullProc:
     """A container that ran, printed nothing and wrote nothing."""
 

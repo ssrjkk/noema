@@ -230,3 +230,12 @@ accounting. Bandit decisions are collected in a task-local context inherited by
 its child steps. Explicit USD budget selection is supported by LinUCB, not the
 static routing policy, and degraded mode does not bypass that policy. Checkpoints
 are saved atomically.
+
+### Plugin process lifecycle
+
+Plugin execution caps captured stdout and stderr at 1 MiB per stream. Exceeding
+either cap rejects the execution. Each plugin container has a unique name; on
+cancellation, timeout or output overflow Noema reaps the Docker CLI and requests
+explicit container removal. If the daemon cannot confirm removal, a warning is
+logged; operators still need daemon-level monitoring. The code-validation Docker
+environment is a separate execution path and is not covered by this limit yet.

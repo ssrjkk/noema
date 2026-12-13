@@ -139,3 +139,16 @@ def test_parallel_reservations_cannot_spend_same_budget():
     assert tb.reserve(4000) == BudgetAction.ALLOW
     tb.settle(4000, 0)
     assert tb.remaining == 9000
+
+
+def test_zero_budget_rejects_even_zero_reservation():
+    tb = TokenBudget(max_tokens=0)
+    assert tb.reserve(0, "zero") == BudgetAction.REJECT
+    assert tb.skipped_steps() == ["zero"]
+
+
+def test_should_degrade_does_not_record_phantom_rejected_steps():
+    tb = TokenBudget(max_tokens=1000)
+    assert tb.should_degrade()
+    assert tb.skipped_steps() == []
+    assert tb.used == 0

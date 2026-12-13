@@ -6,6 +6,17 @@ from pathlib import Path
 import pytest
 
 from noema.sandbox.docker import PluginSandbox, SandboxConfig, SandboxResult
+from noema.sandbox.process import OutputLimitExceeded
+
+
+@pytest.fixture(autouse=True)
+def _mock_output_collection(monkeypatch):
+    # Existing tests exercise Docker argv/results with fake processes.
+    # Real subprocess stream behavior has its own tests.
+    async def collect(proc):
+        return await proc.communicate()
+
+    monkeypatch.setattr("noema.sandbox.docker.collect_output", collect)
 
 
 def test_sandbox_config_defaults():
@@ -226,3 +237,44 @@ async def test_container_requires_valid_result_and_zero_exit(
     proc.communicate = AsyncMock(return_value=(stdout, b""))
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc))
     assert not (await PluginSandbox()._run_container(tmp_path, {})).success
+
+
+async def test_output_overflow_removes_named_container(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    proc = MagicMock(returncode=None)
+    proc.communicate = AsyncMock(return_value=(b"", b""))
+    cleanup = MagicMock(returncode=0)
+    cleanup.wait = AsyncMock(return_value=0)
+    spawn = AsyncMock(side_effect=[proc, cleanup])
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(
+        "noema.sandbox.docker.collect_output", AsyncMock(side_effect=OutputLimitExceeded)
+    )
+    result = await PluginSandbox()._run_container(tmp_path, {})
+    assert not result.success
+    assert "output limit" in result.error
+    run = spawn.call_args_list[0].args
+    name = run[run.index("--name") + 1]
+    assert spawn.call_args_list[1].args == ("docker", "rm", "-f", name)
+    proc.kill.assert_called_once()
+
+
+async def test_cancelled_execution_removes_named_container(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    proc = MagicMock(returncode=None)
+    proc.communicate = AsyncMock(return_value=(b"", b""))
+    cleanup = MagicMock(returncode=0)
+    cleanup.wait = AsyncMock(return_value=0)
+    spawn = AsyncMock(side_effect=[proc, cleanup])
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(
+        "noema.sandbox.docker.collect_output", AsyncMock(side_effect=asyncio.CancelledError)
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await PluginSandbox()._run_container(tmp_path, {})
+    run = spawn.call_args_list[0].args
+    name = run[run.index("--name") + 1]
+    assert spawn.call_args_list[1].args == ("docker", "rm", "-f", name)
+    proc.kill.assert_called_once()

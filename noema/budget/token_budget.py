@@ -48,7 +48,7 @@ class TokenBudget:
         projected = self._used + self._reserved + estimated_cost
         frac = projected / max(self.max_tokens, 1)
 
-        if frac >= self.hard_cap_at:
+        if self.max_tokens <= 0 or frac >= self.hard_cap_at:
             self._skipped_steps.append(step_name)
             return BudgetAction.REJECT
         if frac >= self.warn_at:
@@ -72,8 +72,8 @@ class TokenBudget:
     def should_degrade(self) -> bool:
         if self._degraded:
             return True
-        result = self.check(step_name="")
-        return result in (BudgetAction.DEGRADE, BudgetAction.SKIP, BudgetAction.REJECT)
+        projected = self._used + self._reserved + 1000
+        return self.max_tokens <= 0 or projected / self.max_tokens >= self.warn_at
 
     def skipped_steps(self) -> list[str]:
         return list(self._skipped_steps)

@@ -575,7 +575,7 @@ class MemoryStore:
         results = self._semantic_index.search(
             query, top_k=limit + len(self.semantic) - len(mem_map)
         )
-        matched = []
+        matched: list[SemanticMemory] = []
         for doc_id, _score in results:
             if doc_id in mem_map and _score > 0 and len(matched) < limit:
                 mem = mem_map[doc_id]
