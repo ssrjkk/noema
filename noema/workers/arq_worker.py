@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 from redis.asyncio import Redis
 
+from noema.context import reset_tenant_id, set_tenant_id
 from noema.core.engine import NoemaEngine
 from noema.core.types import Task, TaskComplexity
 
@@ -160,7 +161,15 @@ async def shutdown(ctx: dict) -> None:
 
 
 async def think_task(ctx: dict, task_data: dict) -> dict:
-    """Run noema.think() as a background job."""
+    """Restore the authenticated tenant for the entire queued job."""
+    token = set_tenant_id(task_data.get("tenant_id") or "default")
+    try:
+        return await _think_task(ctx, task_data)
+    finally:
+        reset_tenant_id(token)
+
+
+async def _think_task(ctx: dict, task_data: dict) -> dict:
     from noema.billing.cost_tracker import calculate_cost
 
     noema: NoemaEngine = ctx["noema"]
@@ -264,9 +273,11 @@ async def enqueue_think(redis_url: str, task_data: dict) -> str | None:
     from arq.connections import RedisSettings as ArqRedisSettings
 
     pool = await create_pool(ArqRedisSettings.from_dsn(redis_url))
-    job = await pool.enqueue_job("think_task", task_data)
-    await pool.close()
-    return job.job_id if job else None
+    try:
+        job = await pool.enqueue_job("think_task", task_data)
+        return job.job_id if job else None
+    finally:
+        await pool.close()
 
 
 async def enqueue_fix_incident(redis_url: str, payload: dict) -> str | None:
@@ -275,9 +286,11 @@ async def enqueue_fix_incident(redis_url: str, payload: dict) -> str | None:
     from arq.connections import RedisSettings as ArqRedisSettings
 
     pool = await create_pool(ArqRedisSettings.from_dsn(redis_url))
-    job = await pool.enqueue_job("fix_incident_task", payload)
-    await pool.close()
-    return job.job_id if job else None
+    try:
+        job = await pool.enqueue_job("fix_incident_task", payload)
+        return job.job_id if job else None
+    finally:
+        await pool.close()
 
 
 async def list_active_workers(

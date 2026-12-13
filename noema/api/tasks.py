@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from noema.config.settings import get_settings
+from noema.context import get_tenant_id
 from noema.logging import get_logger
 from noema.workers.arq_worker import enqueue_think
 
@@ -34,14 +35,17 @@ async def enqueue_task(request: TaskEnqueueRequest) -> TaskEnqueueResponse:
         job_id = await enqueue_think(
             redis_url,
             {
+                "tenant_id": get_tenant_id(),
                 "title": request.title,
                 "description": request.description,
                 "complexity": request.complexity,
                 "tags": request.tags,
             },
         )
-        log.info("task_enqueued", job_id=job_id, title=request.title)
+        if not job_id:
+            raise RuntimeError("Queue did not accept task")
+        log.info("task_enqueued", job_id=job_id)
         return TaskEnqueueResponse(job_id=job_id, status="queued")
     except Exception as e:
         log.error("task_enqueue_failed", error=str(e))
-        raise HTTPException(status_code=503, detail=f"Failed to enqueue task: {str(e)}") from e
+        raise HTTPException(status_code=503, detail="Failed to enqueue task") from e

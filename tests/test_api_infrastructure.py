@@ -144,6 +144,27 @@ class TestRequestSizeLimitMiddleware:
             resp = await client.post("/echo", content=None)
         assert resp.status_code == 200
 
+    async def test_chunked_body_exceeding_limit_is_rejected(self, app: FastAPI):
+        _override_api_settings(max_request_body=10)
+        app.add_middleware(RequestSizeLimitMiddleware)
+
+        async def chunks():
+            yield b"123456"
+            yield b"78901"
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/echo", content=chunks())
+        assert resp.status_code == 413
+
+    async def test_invalid_content_length_is_rejected(self, app: FastAPI):
+        _override_api_settings(max_request_body=10)
+        app.add_middleware(RequestSizeLimitMiddleware)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/echo", headers={"Content-Length": "invalid"})
+        assert resp.status_code == 400
+
     async def test_get_request_no_body(self, app: FastAPI):
         """GET requests with no body should pass through."""
         _override_api_settings(max_request_body=10)

@@ -110,6 +110,7 @@ async def test_multi_tenant_valid_key(call_next):
 
     settings = MagicMock()
     settings.api.api_keys = [binding]
+    settings.api.api_key.get_secret_value.return_value = ""
     settings.api.api_key_header = "X-API-Key"
 
     mw = APIKeyAuthMiddleware(MagicMock())
@@ -134,6 +135,7 @@ async def test_multi_tenant_missing_key(call_next):
 
     settings = MagicMock()
     settings.api.api_keys = [binding]
+    settings.api.api_key.get_secret_value.return_value = ""
     settings.api.api_key_header = "X-API-Key"
 
     mw = APIKeyAuthMiddleware(MagicMock())
@@ -152,6 +154,7 @@ async def test_multi_tenant_invalid_key(call_next):
 
     settings = MagicMock()
     settings.api.api_keys = [binding]
+    settings.api.api_key.get_secret_value.return_value = ""
     settings.api.api_key_header = "X-API-Key"
 
     mw = APIKeyAuthMiddleware(MagicMock())
@@ -170,6 +173,7 @@ async def test_multi_tenant_tenant_context_restored_on_error():
 
     settings = MagicMock()
     settings.api.api_keys = [binding]
+    settings.api.api_key.get_secret_value.return_value = ""
     settings.api.api_key_header = "X-API-Key"
 
     failing_call_next = AsyncMock(side_effect=RuntimeError("boom"))
@@ -203,3 +207,36 @@ async def test_non_ascii_key_rejected_without_server_error(call_next, multi_tena
         resp = await mw.dispatch(req, call_next)
     assert resp.status_code == 403
     call_next.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["/admin/metrics", "/api/v1/admin/tasks/history"])
+async def test_tenant_key_cannot_access_admin(call_next, path):
+    settings = MagicMock()
+    settings.api.api_key_header = "X-API-Key"
+    settings.api.api_key.get_secret_value.return_value = "master"
+    binding = MagicMock()
+    binding.key.get_secret_value.return_value = "tenant-key"
+    binding.tenant_id = "tenant-a"
+    settings.api.api_keys = [binding]
+    mw = APIKeyAuthMiddleware(MagicMock())
+
+    with patch("noema.api.auth.get_settings", return_value=settings):
+        resp = await mw.dispatch(_make_request(path, {"X-API-Key": "tenant-key"}), call_next)
+    assert resp.status_code == 403
+    call_next.assert_not_awaited()
+
+
+async def test_master_key_can_access_admin_in_multi_tenant_mode(call_next):
+    settings = MagicMock()
+    settings.api.api_key_header = "X-API-Key"
+    settings.api.api_key.get_secret_value.return_value = "master"
+    binding = MagicMock()
+    binding.key.get_secret_value.return_value = "tenant-key"
+    settings.api.api_keys = [binding]
+    mw = APIKeyAuthMiddleware(MagicMock())
+
+    with patch("noema.api.auth.get_settings", return_value=settings):
+        resp = await mw.dispatch(
+            _make_request("/admin/metrics", {"X-API-Key": "master"}), call_next
+        )
+    assert resp.status_code == 200

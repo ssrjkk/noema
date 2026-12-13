@@ -15,6 +15,7 @@ import fakeredis.aioredis
 import pytest
 from structlog.testing import capture_logs
 
+from noema.context import get_tenant_id, reset_tenant_id, set_tenant_id
 from noema.workers.arq_worker import (
     HEARTBEAT_INTERVAL,
     HEARTBEAT_PREFIX,
@@ -973,3 +974,21 @@ class TestConstants:
 
     def test_heartbeat_interval(self):
         assert HEARTBEAT_INTERVAL == 5
+
+
+async def test_queued_job_restores_tenant_context():
+    seen = []
+
+    async def think(task):
+        seen.append(get_tenant_id())
+        return _make_solution(), _make_thought()
+
+    noema = _make_noema(think_side_effect=think)
+    token = set_tenant_id("outer")
+    try:
+        result = await think_task({"noema": noema}, {"title": "Task", "tenant_id": "tenant-a"})
+        assert result["status"] == "completed"
+        assert seen == ["tenant-a"]
+        assert get_tenant_id() == "outer"
+    finally:
+        reset_tenant_id(token)

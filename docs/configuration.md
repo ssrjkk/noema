@@ -168,3 +168,13 @@ neurosymbolic:
 ```
 
 The configuration is loaded with env var override priority: environment variables > YAML file > defaults.
+
+
+### Administrative access in multi-tenant mode
+
+Configure a distinct master API key (`NOEMA_API__API_KEY`) for `/admin/*` operations.
+Tenant-bound keys (`NOEMA_API__API_KEYS`) cannot access the administrative routes.
+A tenant binding takes precedence if its key is also configured as the master key;
+do not reuse keys across roles. Queued think tasks carry the authenticated tenant
+identity from the HTTP request into the worker. The request size limit applies
+to actual received body bytes, including chunked requests.

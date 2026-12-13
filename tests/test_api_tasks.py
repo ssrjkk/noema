@@ -104,7 +104,7 @@ async def test_enqueue_task_redis_down(app):
                 json={"title": "Task"},
             )
     assert resp.status_code == 503
-    assert "Failed to enqueue" in resp.json()["detail"]
+    assert resp.json()["detail"] == "Failed to enqueue task"
 
 
 @pytest.mark.asyncio
@@ -127,3 +127,11 @@ async def test_enqueue_title_too_long(app):
             json={"title": "x" * 201},
         )
     assert resp.status_code == 422
+
+
+async def test_enqueue_rejected_job_is_not_reported_as_queued(app):
+    with patch("noema.api.tasks.enqueue_think", new_callable=AsyncMock, return_value=None):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/tasks/enqueue", json={"title": "Task"})
+    assert resp.status_code == 503

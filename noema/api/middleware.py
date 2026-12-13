@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from starlette.datastructures import Headers
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse
 
@@ -14,6 +15,7 @@ from noema.logging import get_logger, set_correlation_id
 
 if TYPE_CHECKING:
     from fastapi import Request, Response
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 log = get_logger(__name__)
 
@@ -31,24 +33,72 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
-    """Rejects requests exceeding configured body size."""
+class RequestSizeLimitMiddleware:
+    """Enforce the byte limit on actual ASGI body chunks, not only the header."""
 
-    def __init__(self, app: Any) -> None:
-        super().__init__(app)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
         self._max_body = get_settings().api.max_request_body
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        content_length = request.headers.get("content-length")
-        if content_length is not None and int(content_length) > self._max_body:
-            return JSONResponse(
-                status_code=413,
-                content={
-                    "error": "payload_too_large",
-                    "message": f"Max body size: {self._max_body} bytes",
-                },
-            )
-        return await call_next(request)
+    def _too_large(self) -> JSONResponse:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "error": "payload_too_large",
+                "message": f"Max body size: {self._max_body} bytes",
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        lengths = Headers(scope=scope).getlist("content-length")
+        declared: int | None = None
+        if lengths:
+            try:
+                if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                    raise ValueError("invalid content length")
+                declared = int(lengths[0])
+            except ValueError:
+                response = JSONResponse(
+                    status_code=400, content={"error": "invalid_content_length"}
+                )
+                await response(scope, receive, send)
+                return
+            if declared > self._max_body:
+                await self._too_large()(scope, receive, send)
+                return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self._max_body:
+                await self._too_large()(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        if declared is not None and declared != len(body):
+            response = JSONResponse(status_code=400, content={"error": "invalid_content_length"})
+            await response(scope, receive, send)
+            return
+
+        pending = True
+
+        async def replay() -> Message:
+            nonlocal pending
+            if pending:
+                pending = False
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

@@ -34,7 +34,8 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
     1. Single master key (settings.api.api_key) — all requests use tenant "default"
     2. Multi-tenant keys (settings.api.api_keys) — each key maps to a specific tenant_id
 
-    If both are empty, auth is disabled (dev mode).
+    Tenant keys cannot access administrative routes. A distinct master key
+    can be configured alongside tenant keys. If both are empty, auth is disabled (dev mode).
     """
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -66,21 +67,27 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                     tenant_id = binding.tenant_id
                     break
 
-            if tenant_id is None:
+            if tenant_id is not None:
+                path = request.url.path.removeprefix("/api/v1")
+                if path == "/admin" or path.startswith("/admin/"):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"error": "admin_required", "message": "Master API key required"},
+                    )
+                token = set_tenant_id(tenant_id)
+                try:
+                    return await call_next(request)
+                finally:
+                    reset_tenant_id(token)
+
+            master_key = settings.api.api_key.get_secret_value()
+            if not master_key:
                 return JSONResponse(
                     status_code=403,
                     content={"error": "invalid_api_key", "message": "API key is invalid"},
                 )
 
-            # Set tenant context for this request
-            token = set_tenant_id(tenant_id)
-            try:
-                response = await call_next(request)
-                return response
-            finally:
-                reset_tenant_id(token)
-
-        # Single master key mode (legacy)
+        # Master key is also valid in multi-tenant mode if distinct from tenant keys.
         master_key = settings.api.api_key.get_secret_value()
         if master_key:
             if not provided_key:

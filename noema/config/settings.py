@@ -203,7 +203,7 @@ class APISettings(BaseSettings):
     api_key: SecretStr = Field(
         default=SecretStr(""),
         description="Master API key. Empty = auth disabled (dev only). "
-        "For multi-tenant, use api_keys list instead.",
+        "May coexist with distinct tenant api_keys; required for admin routes.",
     )
     api_key_header: str = Field(default="X-API-Key")
     api_keys: list[APIKeyBinding] = Field(
@@ -232,7 +232,9 @@ class APISettings(BaseSettings):
     cors_methods: list[str] = Field(default_factory=lambda: ["GET", "POST", "PUT", "DELETE"])
 
     # Limits
-    max_request_body: int = Field(default=1_048_576, description="Max request body in bytes (1 MB)")
+    max_request_body: int = Field(
+        default=1_048_576, ge=1, description="Max request body in bytes (1 MB)"
+    )
     max_title_length: int = Field(default=200, ge=1)
     max_description_length: int = Field(default=10_000, ge=1)
     max_tags: int = Field(default=20, ge=1)
