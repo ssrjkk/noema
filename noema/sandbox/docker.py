@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import stat
 import sysconfig
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from noema.config.settings import get_settings
 from noema.logging import get_logger
@@ -27,6 +28,7 @@ _CONTAINER_WORKSPACE = "/workspace"
 _CONTAINER_OUTPUT = "/output"
 _CONTAINER_RESULT_PATH = f"{_CONTAINER_OUTPUT}/{_RESULT_FILENAME}"
 _STDOUT_MARKER = "NOEMA_SANDBOX_RESULT:"
+_MAX_RESULT_BYTES = 1_048_576
 
 
 def _uid_flags(platform: str, uid: int, gid: int) -> list[str]:
@@ -84,7 +86,7 @@ class PluginSandbox:
     - Execution timeout
     - No access to host filesystem (except the mounted plugin dir, read-only,
       plus its empty ``out/`` subdirectory mounted writable for the result)
-    - Dropped all capabilities except SYS_NICE
+    - Dropped all capabilities and bounded process count
     """
 
     def __init__(self, config: SandboxConfig | None = None) -> None:
@@ -250,17 +252,37 @@ _emit(output)
             if not any(resolved == base or base in resolved.parents for base in allowed):
                 raise ValueError(f"Volume host path not allowed: {host}")
 
-    def _read_result(self, plugin_dir: Path, stdout: bytes) -> dict[str, Any] | None:
-        """Recover the runner payload: writable bind mount first, stdout second."""
-        result_file = plugin_dir / _HOST_OUTPUT_DIR / _RESULT_FILENAME
-        if result_file.is_file():
-            with contextlib.suppress(OSError, json.JSONDecodeError):
-                return cast("dict[str, Any]", json.loads(result_file.read_text(encoding="utf-8")))
+    @staticmethod
+    def _parse_result(raw: bytes) -> dict[str, Any] | None:
+        if len(raw) > _MAX_RESULT_BYTES:
+            return None
+        try:
+            data = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("success"), bool):
+            return None
+        if any(not isinstance(data.get(key, ""), str) for key in ("output", "error")):
+            return None
+        return data
 
-        for line in stdout.decode(errors="replace").splitlines():
-            if line.startswith(_STDOUT_MARKER):
-                with contextlib.suppress(json.JSONDecodeError):
-                    return cast("dict[str, Any]", json.loads(line[len(_STDOUT_MARKER) :]))
+    def _read_result(self, plugin_dir: Path, stdout: bytes) -> dict[str, Any] | None:
+        """Read only bounded regular files; never follow container-created symlinks."""
+        result_file = plugin_dir / _HOST_OUTPUT_DIR / _RESULT_FILENAME
+        with contextlib.suppress(OSError):
+            info = result_file.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_RESULT_BYTES:
+                with result_file.open("rb") as stream:
+                    parsed = self._parse_result(stream.read(_MAX_RESULT_BYTES + 1))
+                if parsed is not None:
+                    return parsed
+
+        marker = _STDOUT_MARKER.encode()
+        for line in stdout.splitlines():
+            if line.startswith(marker):
+                parsed = self._parse_result(line[len(marker) :])
+                if parsed is not None:
+                    return parsed
         return None
 
     async def _run_container(
@@ -286,7 +308,7 @@ _emit(output)
             f"--tmpfs=/tmp:size={self.config.tmpfs_size}",
             # Drop capabilities
             "--cap-drop=ALL",
-            "--cap-add=SYS_NICE",
+            "--pids-limit=128",
             # No new privileges
             "--security-opt=no-new-privileges",
             # Volume mounts: the plugin dir is immutable, results travel back
@@ -346,16 +368,17 @@ _emit(output)
             output_data = self._read_result(plugin_dir, stdout)
             if output_data is not None:
                 return SandboxResult(
-                    success=output_data.get("success", False),
+                    success=proc.returncode == 0 and output_data.get("success", False),
                     output=output_data.get("output", ""),
                     error=output_data.get("error", ""),
                     exit_code=proc.returncode or 0,
                 )
 
             return SandboxResult(
-                success=(proc.returncode == 0),
-                output=stdout.decode(errors="replace"),
-                error=stderr.decode(errors="replace"),
+                success=False,
+                output=stdout[:_MAX_RESULT_BYTES].decode(errors="replace"),
+                error=stderr[:_MAX_RESULT_BYTES].decode(errors="replace")
+                or "Sandbox did not produce a valid result",
                 exit_code=proc.returncode or 0,
             )
 

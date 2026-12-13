@@ -178,3 +178,12 @@ A tenant binding takes precedence if its key is also configured as the master ke
 do not reuse keys across roles. Queued think tasks carry the authenticated tenant
 identity from the HTTP request into the worker. The request size limit applies
 to actual received body bytes, including chunked requests.
+
+
+### Distributed rate limiting
+
+Redis admission uses optimistic transactions to prevent workers from admitting more
+requests than the shared sliding-window quota. Configure trusted proxies to include
+only the reverse proxies you operate; the first untrusted address from the right
+of the forwarded chain is used. During Redis outages the limiter degrades to
+per-process counters, so a strict global quota requires Redis availability.

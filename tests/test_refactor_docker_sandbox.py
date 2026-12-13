@@ -190,3 +190,39 @@ async def test_execute_plugin_end_to_end_without_docker(tmp_path, monkeypatch):
     assert result.success is False
     assert "Docker not installed" in result.error
     assert result.duration_ms >= 0
+
+
+def test_result_rejects_invalid_success_type(tmp_path):
+    sandbox = PluginSandbox()
+    assert sandbox._read_result(tmp_path, b'NOEMA_SANDBOX_RESULT:{"success":"true"}') is None
+
+
+def test_result_rejects_symlink(tmp_path):
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"success": true, "output": "private"}', encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        (out / "result.json").symlink_to(secret)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    assert PluginSandbox()._read_result(tmp_path, b"") is None
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout"),
+    [
+        (0, b""),
+        (1, b'NOEMA_SANDBOX_RESULT:{"success":true}'),
+    ],
+)
+async def test_container_requires_valid_result_and_zero_exit(
+    tmp_path, monkeypatch, returncode, stdout
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    proc = MagicMock()
+    proc.returncode = returncode
+    proc.communicate = AsyncMock(return_value=(stdout, b""))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc))
+    assert not (await PluginSandbox()._run_container(tmp_path, {})).success

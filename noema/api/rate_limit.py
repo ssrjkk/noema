@@ -5,17 +5,24 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import math
 import time
+import uuid
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
+from redis.exceptions import WatchError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse
 
 from noema.config.settings import get_settings
+from noema.logging import get_logger
 
 if TYPE_CHECKING:
     from fastapi import Request, Response
+
+
+log = get_logger(__name__)
 
 
 def _ip_in_trusted(ip: str, trusted: list[str]) -> bool:
@@ -87,15 +94,16 @@ class _SlidingWindowCounter:
             current = len(self._hits.get(key, []))
 
             remaining = max(0, self.max_requests - current)
-            reset_at = int(now + self.window)
+            reset_at = math.ceil(time.time() + self.window)
 
             if current >= self.max_requests:
-                retry_after = self.window - (now - self._hits[key][0])
+                hits = self._hits.get(key, [])
+                retry_after = self.window - (now - hits[0]) if hits else self.window
                 return False, {
                     "X-RateLimit-Limit": str(self.max_requests),
                     "X-RateLimit-Remaining": "0",
                     "X-RateLimit-Reset": str(reset_at),
-                    "Retry-After": str(int(retry_after) + 1),
+                    "Retry-After": str(max(1, math.ceil(retry_after))),
                 }
 
             self._hits[key].append(now)
@@ -124,60 +132,61 @@ class _RedisSlidingWindowCounter:
 
     async def _ensure_redis(self) -> Any:
         if self._redis is None:
-            try:
-                import redis.asyncio as aioredis
+            import redis.asyncio as aioredis
 
-                self._redis = aioredis.from_url(
-                    self.redis_url, decode_responses=True, socket_timeout=5.0
-                )
-                # Verify connectivity with a ping
-                await self._redis.ping()
-                self._fallback_active = False
-            except Exception:
-                self._redis = None
-                self._fallback_active = True
+            self._redis = aioredis.from_url(
+                self.redis_url, decode_responses=True, socket_timeout=5.0
+            )
         return self._redis
 
     def start_cleanup(self) -> None:
         self._fallback.start_cleanup()
 
     async def allow(self, key: str) -> tuple[bool, dict[str, str]]:
-        """Return (allowed, headers) using Redis sorted sets."""
-        redis = await self._ensure_redis()
-        if redis is None:
-            return await self._fallback.allow(key)
-
+        """Atomically prune, count and admit across workers using WATCH/MULTI."""
+        redis_key = f"ratelimit:{key}"
         try:
-            now = time.time()
-            window_start = now - self.window
-            redis_key = f"ratelimit:{key}"
-
-            await redis.zremrangebyscore(redis_key, 0, window_start)
-
-            current = await redis.zcard(redis_key)
-            reset_at = int(now + self.window)
-
-            if current >= self.max_requests:
-                oldest = await redis.zrange(redis_key, 0, 0, withscores=True)
-                retry_after = self.window - (now - oldest[0][1]) if oldest else self.window
-                return False, {
-                    "X-RateLimit-Limit": str(self.max_requests),
-                    "X-RateLimit-Remaining": "0",
-                    "X-RateLimit-Reset": str(reset_at),
-                    "Retry-After": str(int(retry_after) + 1),
-                }
-
-            await redis.zadd(redis_key, {f"{now}:{id(key)}": now})
-            await redis.expire(redis_key, self.window * 2)
-
-            remaining = max(0, self.max_requests - current - 1)
-            return True, {
+            redis = await self._ensure_redis()
+            for _ in range(32):
+                try:
+                    async with redis.pipeline(transaction=True) as pipe:
+                        await pipe.watch(redis_key)
+                        seconds, micros = await pipe.time()
+                        now = seconds + micros / 1_000_000
+                        cutoff = now - self.window
+                        current = await pipe.zcount(redis_key, f"({cutoff}", "+inf")
+                        oldest = await pipe.zrangebyscore(
+                            redis_key, f"({cutoff}", "+inf", start=0, num=1, withscores=True
+                        )
+                        allowed = current < self.max_requests
+                        pipe.multi()
+                        pipe.zremrangebyscore(redis_key, "-inf", cutoff)
+                        if allowed:
+                            pipe.zadd(redis_key, {uuid.uuid4().hex: now})
+                            pipe.expire(redis_key, self.window * 2)
+                        await pipe.execute()
+                        self._fallback_active = False
+                        reset = (oldest[0][1] if oldest else now) + self.window
+                        headers = {
+                            "X-RateLimit-Limit": str(self.max_requests),
+                            "X-RateLimit-Remaining": str(max(0, self.max_requests - current - 1)),
+                            "X-RateLimit-Reset": str(math.ceil(reset)),
+                        }
+                        if not allowed:
+                            headers["Retry-After"] = str(max(1, math.ceil(reset - now)))
+                        return allowed, headers
+                except WatchError:
+                    await asyncio.sleep(0)
+            # Contention must never grant a request using an independent local counter.
+            return False, {
                 "X-RateLimit-Limit": str(self.max_requests),
-                "X-RateLimit-Remaining": str(remaining),
-                "X-RateLimit-Reset": str(reset_at),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(math.ceil(time.time() + 1)),
+                "Retry-After": "1",
             }
-        except Exception:
-            # Redis error mid-request: fall back to in-memory for this call
+        except Exception as exc:
+            if not self._fallback_active:
+                log.warning("rate_limit_redis_unavailable", error_type=type(exc).__name__)
             self._fallback_active = True
             return await self._fallback.allow(key)
 
@@ -232,7 +241,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         peer = request.client.host if request.client else ""
         forwarded = request.headers.get("X-Forwarded-For", "")
         if forwarded and peer and _ip_in_trusted(peer, self._trusted_proxies):
-            return "ip:" + forwarded.split(",")[0].strip()
+            # Walk from the trusted edge; never trust an arbitrary leftmost value.
+            for hop in reversed(forwarded.split(",")):
+                hop = hop.strip()
+                try:
+                    address = str(ipaddress.ip_address(hop))
+                except ValueError:
+                    break
+                if not _ip_in_trusted(address, self._trusted_proxies):
+                    return "ip:" + address
         return "ip:" + (peer or "unknown")
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:

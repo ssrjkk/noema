@@ -7,6 +7,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+import fakeredis.aioredis
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -23,7 +24,11 @@ from noema.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from noema.api.problem import ProblemResponse, problem_response
-from noema.api.rate_limit import RateLimitMiddleware, _SlidingWindowCounter
+from noema.api.rate_limit import (
+    RateLimitMiddleware,
+    _RedisSlidingWindowCounter,
+    _SlidingWindowCounter,
+)
 from noema.api.versioning import APIVersionMiddleware
 from noema.config.settings import NoemaSettings, reset_settings
 
@@ -291,6 +296,22 @@ class TestSlidingWindowCounter:
         assert "quick" not in counter._hits
 
 
+async def test_redis_rate_limit_is_atomic_across_instances():
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    counters = [_RedisSlidingWindowCounter("redis://fake", max_requests=5) for _ in range(4)]
+    for counter in counters:
+        counter._redis = redis
+    try:
+        results = await asyncio.gather(
+            *(counters[i % len(counters)].allow("shared") for i in range(24))
+        )
+        assert sum(allowed for allowed, _ in results) == 5
+        assert await redis.zcard("ratelimit:shared") == 5
+        assert not any(counter._fallback_active for counter in counters)
+    finally:
+        await redis.aclose()
+
+
 # ── RateLimitMiddleware ──────────────────────────────────────────────────────
 
 
@@ -365,6 +386,19 @@ class TestRateLimitMiddleware:
             assert resp2.status_code == 200
             resp3 = await client.get("/hello", headers={"X-Forwarded-For": "10.0.0.1"})
             assert resp3.status_code == 429
+
+
+    async def test_trusted_proxy_chain_ignores_client_supplied_prefix(self, app: FastAPI):
+        _override_api_settings(
+            rate_limit_enabled=True, rate_limit_rpm=1, trusted_proxies=["127.0.0.1"]
+        )
+        app.add_middleware(RateLimitMiddleware)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            first = await client.get("/hello", headers={"X-Forwarded-For": "10.0.0.1, 192.0.2.1"})
+            second = await client.get("/hello", headers={"X-Forwarded-For": "10.0.0.2, 192.0.2.1"})
+        assert first.status_code == 200
+        assert second.status_code == 429
 
 
 # ── ProblemResponse ──────────────────────────────────────────────────────────
