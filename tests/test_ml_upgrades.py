@@ -886,3 +886,16 @@ def test_failure_lookup_ranks_only_failure_records():
     )
     hits = mem.lookup_similar_failures("ZeroDivisionError quota router", top_k=1)
     assert [pattern.pattern_id for pattern, _ in hits] == ["fix"]
+
+
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -1.0])
+def test_router_rejects_invalid_cost_and_budget(invalid):
+    with pytest.raises(ValueError, match="finite"):
+        ModelArm("bad", "openai", "model", invalid, 1.0)
+    router = LinUCBModelRouter([ModelArm("ok", "openai", "model", 1.0, 1.0)])
+    context = TaskContext(100, 1, 1, "simple")
+    with pytest.raises(ValueError, match="finite"):
+        router.select_arm(context, budget_remaining_usd=invalid)
+    with pytest.raises(ValueError, match="finite"):
+        router.record_outcome("ok", context, True, invalid)
+    assert router.pareto_summary()[0]["pulls"] == 0

@@ -172,7 +172,7 @@ async def test_skipped_step_fires_on_step_end():
     action.name = "SKIP"
 
     budget = MagicMock()
-    budget.check.return_value = action
+    budget.reserve.return_value = action
     budget.should_degrade.return_value = False
 
     events: list[tuple] = []
@@ -222,3 +222,24 @@ async def test_unknown_step_name_in_results_logged():
     result = await cot.reason("task", [], [], complexity="simple")
     assert isinstance(result, dict)
     cot._execute_step = original
+
+
+async def test_rejected_token_budget_never_calls_provider():
+    from unittest.mock import AsyncMock
+
+    from noema.budget.token_budget import TokenBudget
+    from noema.llm.router_bandit import BudgetExceededError
+
+    llm = _MockLLM()
+    llm.complete = AsyncMock()
+    cot = ChainOfThought(llm, token_budget=TokenBudget(max_tokens=1))
+    step = CoTStep(
+        name="analysis",
+        role="analyst",
+        depends_on=[],
+        system_prompt="Analyze",
+        user_prompt="Task",
+    )
+    with pytest.raises(BudgetExceededError):
+        await cot._execute_step(step)
+    llm.complete.assert_not_awaited()

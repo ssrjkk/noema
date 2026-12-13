@@ -12,6 +12,7 @@ Two routing policies share this single router:
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -117,7 +118,9 @@ class ModelRouter:
                 log.warning("provider_init_failed", provider=name, error=str(e))
 
         self._bandit = bandit
-        self._pending_outcomes: list[tuple[str, TaskContext, float]] = []
+        self._pending_outcomes: ContextVar[list[tuple[str, TaskContext, float]] | None] = (
+            ContextVar("router_pending_outcomes", default=None)
+        )
         if self._bandit is None:
             cfg = get_settings().llm
             policy = cfg.router.strip().lower()
@@ -169,8 +172,6 @@ class ModelRouter:
                 self._providers[key] = create_llm_provider(name, model=model)
             except Exception as e:
                 log.warning("provider_init_failed", provider=name, model=model, error=str(e))
-                if key != name:
-                    return self._get_provider(name)
                 raise
             if key != name and name not in self._breakers:
                 self._breakers[name] = CircuitBreaker(name=f"provider.{name}")
@@ -191,7 +192,7 @@ class ModelRouter:
         queued for :meth:`record_outcome`. ``budget_remaining_usd`` is enforced
         fail-closed: when no arm fits, ``BudgetExceededError`` propagates.
         """
-        if degraded:
+        if degraded and self._bandit is None and budget_remaining_usd is None:
             return self._get_provider("openai")
 
         tags_lower = {t.lower() for t in (tags or [])}
@@ -210,14 +211,20 @@ class ModelRouter:
                 requires_formal_z3=get_settings().neurosymbolic.enabled,
             )
             decision = self._bandit.select_arm(context, budget_remaining_usd)
-            self._pending_outcomes.append(
-                (decision.arm.arm_id, context, decision.estimated_cost_usd)
-            )
-            return self._get_provider(decision.arm.provider, model=decision.arm.model)
+            provider = self._get_provider(decision.arm.provider, model=decision.arm.model)
+            pending = self._pending_outcomes.get()
+            if pending is None:
+                pending = []
+                self._pending_outcomes.set(pending)
+            pending.append((decision.arm.arm_id, context, decision.estimated_cost_usd))
+            return provider
 
         # Honor the tier's model, not just the provider: otherwise an
         # "extreme" task would silently run on the same default model as a
         # "trivial" one. Providers are cached per (provider, model).
+        if budget_remaining_usd is not None:
+            # The static policy cannot enforce a priced fallback chain.
+            raise BudgetExceededError("Explicit USD budgets require the linucb routing policy")
         for tier in reversed(self._tiers):
             if tier_name in tier.suitable_for:
                 return self._get_provider(tier.provider, model=tier.model)
@@ -231,10 +238,10 @@ class ModelRouter:
         the per-decision estimate when no actuals are available. No-op under the
         static policy. Returns the number of arms updated.
         """
-        if self._bandit is None or not self._pending_outcomes:
+        pending = self._pending_outcomes.get()
+        if self._bandit is None or not pending:
             return 0
-        pending = self._pending_outcomes
-        self._pending_outcomes = []
+        self._pending_outcomes.set([])
         updated: set[str] = set()
         for arm_id, context, est_cost in pending:
             if arm_id in updated:
@@ -254,7 +261,7 @@ class ModelRouter:
         Prevents a crashed task's selections from being credited with the next
         task's verification verdict.
         """
-        self._pending_outcomes = []
+        self._pending_outcomes.set([])
 
     def bandit_summary(self) -> list[dict[str, object]] | None:
         """Empirical Pass@1 vs. cost per arm, or None under the static policy."""

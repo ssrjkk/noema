@@ -17,6 +17,7 @@ targets turns the assertion red.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -426,3 +427,39 @@ async def test_symbolic_unknown_is_not_a_proof():
     valid, violations = await engine._check_solution(solver, {"x": 1}, graph)
     assert not valid
     assert violations == ["solver_unknown"]
+
+
+async def test_router_parallel_task_outcomes_do_not_mix():
+    router = ModelRouter(bandit=LinUCBModelRouter((_ARMS[0],)))
+    first_selected = asyncio.Event()
+    second_selected = asyncio.Event()
+
+    async def first():
+        router.discard_pending_outcomes()
+
+        async def select_child():
+            router.select(complexity="simple")
+
+        await asyncio.create_task(select_child())
+        first_selected.set()
+        await second_selected.wait()
+        assert router.record_outcome(verified_pass=True) == 1
+
+    async def second():
+        await first_selected.wait()
+        router.discard_pending_outcomes()
+        router.select(complexity="complex")
+        second_selected.set()
+        assert router.record_outcome(verified_pass=False) == 1
+
+    await asyncio.gather(first(), second())
+    summary = router.bandit_summary()
+    assert summary is not None
+    assert summary[0]["pulls"] == 2
+    assert summary[0]["pass_rate"] == 0.5
+
+
+def test_degraded_router_does_not_bypass_exhausted_budget():
+    router = ModelRouter(bandit=LinUCBModelRouter(_ARMS))
+    with pytest.raises(BudgetExceededError):
+        router.select(degraded=True, budget_remaining_usd=0.0)

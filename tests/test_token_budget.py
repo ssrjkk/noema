@@ -1,5 +1,7 @@
 """Tests for TokenBudget — token budget with graceful degradation."""
 
+import pytest
+
 from noema.budget.token_budget import BudgetAction, TokenBudget
 
 
@@ -84,9 +86,10 @@ def test_edge_case_zero_max_tokens():
 
 def test_edge_case_negative_tokens():
     tb = TokenBudget(max_tokens=1000)
-    tb.record(-100)
-    assert tb.used == -100
-    assert tb.remaining == 1100
+    with pytest.raises(ValueError, match="non-negative"):
+        tb.record(-100)
+    assert tb.used == 0
+    assert tb.remaining == 1000
 
 
 def test_fraction_used_with_zero_max():
@@ -123,3 +126,16 @@ def test_budget_prompt_vs_completion():
 
     prompt_budget.reset()
     assert not prompt_budget.should_degrade()
+
+
+def test_parallel_reservations_cannot_spend_same_budget():
+    tb = TokenBudget(max_tokens=10000, warn_at=0.7, hard_cap_at=0.95)
+    assert tb.reserve(6000) == BudgetAction.ALLOW
+    assert tb.reserve(4000) == BudgetAction.REJECT
+    assert tb.remaining == 4000
+    tb.settle(6000, 1000)
+    assert tb.used == 1000
+    assert tb.remaining == 9000
+    assert tb.reserve(4000) == BudgetAction.ALLOW
+    tb.settle(4000, 0)
+    assert tb.remaining == 9000

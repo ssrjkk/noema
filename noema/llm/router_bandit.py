@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from noema.utils.atomic_io import atomic_write_json
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -37,6 +39,8 @@ class TaskContext:
     def __post_init__(self) -> None:
         if self.prompt_tokens < 0:
             raise ValueError("TaskContext.prompt_tokens must be >= 0")
+        if not math.isfinite(self.historical_unsat_rate):
+            raise ValueError("historical_unsat_rate must be finite")
 
     def to_feature_vector(self) -> list[float]:
         """Convert task context into a normalized 7-D feature vector with bias term."""
@@ -60,6 +64,15 @@ class ModelArm:
     cost_per_1k_tokens_usd: float
     avg_latency_sec: float
     is_local: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.arm_id or not self.provider or not self.model:
+            raise ValueError("ModelArm identifiers must not be empty")
+        if not all(
+            math.isfinite(v) and v >= 0
+            for v in (self.cost_per_1k_tokens_usd, self.avg_latency_sec)
+        ):
+            raise ValueError("ModelArm cost and latency must be finite and non-negative")
 
 
 @dataclass(frozen=True)
@@ -141,6 +154,10 @@ class LinUCBModelRouter:
     ) -> None:
         if not arms:
             raise ValueError("LinUCBModelRouter requires at least one ModelArm")
+        if not all(
+            math.isfinite(v) and v >= 0 for v in (alpha, cost_weight, latency_weight)
+        ) or not math.isfinite(ridge_lambda) or ridge_lambda <= 0:
+            raise ValueError("Invalid LinUCB hyperparameters")
         seen_ids: set[str] = set()
         duplicates: set[str] = set()
         for arm in arms:
@@ -178,8 +195,10 @@ class LinUCBModelRouter:
         x = context.to_feature_vector()
         est_tokens = max(256, context.prompt_tokens * 2)
         excluded = exclude_arms or set()
-        if budget_remaining_usd is not None and budget_remaining_usd < 0.0:
-            raise ValueError("budget_remaining_usd must be >= 0.0")
+        if budget_remaining_usd is not None and (
+            not math.isfinite(budget_remaining_usd) or budget_remaining_usd < 0.0
+        ):
+            raise ValueError("budget_remaining_usd must be >= 0.0 and finite")
         exhausted = budget_remaining_usd is not None and budget_remaining_usd <= 0.0
 
         with self._lock:
@@ -224,6 +243,8 @@ class LinUCBModelRouter:
         actual_cost_usd: float,
     ) -> None:
         """Online update after Z3 + Docker Sandbox returns ground-truth verification."""
+        if not math.isfinite(actual_cost_usd) or actual_cost_usd < 0:
+            raise ValueError("actual_cost_usd must be finite and non-negative")
         x = context.to_feature_vector()
         with self._lock:
             if arm_id not in self._states:
@@ -264,8 +285,8 @@ class LinUCBModelRouter:
                 "arms": [asdict(a) for a in self.arms.values()],
                 "states": {
                     arm_id: {
-                        "a_inv": st.a_inv,
-                        "b": st.b,
+                        "a_inv": [row.copy() for row in st.a_inv],
+                        "b": st.b.copy(),
                         "pulls": st.pulls,
                         "passes": st.passes,
                         "total_cost_usd": st.total_cost_usd,
@@ -273,7 +294,7 @@ class LinUCBModelRouter:
                     for arm_id, st in self._states.items()
                 },
             }
-        Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            atomic_write_json(Path(path), payload, backup=False)
 
     @classmethod
     def load(cls, path: str | Path) -> LinUCBModelRouter:

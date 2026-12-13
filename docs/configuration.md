@@ -217,3 +217,16 @@ proof. Parsed boolean constraints are checked as boolean assertions; this does
 not prove the natural-language description or arbitrary generated code.
 Unformalized requirements are counted in task-graph metadata. A positive
 verdict covers only the encoded contract, not whole-program correctness.
+
+### Task routing and token admission
+
+DAG execution uses a fresh token budget per task, including its checkpoint usage
+on resume. Each concurrent step reserves an estimated input plus the maximum
+requested completion before calling its provider, and releases that reservation
+when the call settles. The hard-cap admission verdict aborts the DAG rather than
+silently proceeding. Estimates are conservative heuristics, not a provider-side
+billing guarantee; calls outside the DAG and provider retries require separate
+accounting. Bandit decisions are collected in a task-local context inherited by
+its child steps. Explicit USD budget selection is supported by LinUCB, not the
+static routing policy, and degraded mode does not bypass that policy. Checkpoints
+are saved atomically.

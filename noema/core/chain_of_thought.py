@@ -542,28 +542,40 @@ class ChainOfThought:
         ]
 
         # Token budget check
-        estimated_tokens = len(step.system_prompt) + len(step.user_prompt or "")
+        # Reserve an input estimate plus the maximum requested completion before
+        # any await so sibling DAG steps cannot all spend the same budget.
+        estimated_input = len(step.system_prompt.encode()) + len(step.user_prompt.encode()) + 64
+        max_output = 4096
+        reserved = estimated_input + max_output
         budget = self._token_budget
         if budget:
-            action = budget.check(estimated_cost=estimated_tokens // 2, step_name=step.name)
+            action = budget.reserve(reserved, step_name=step.name)
+            if action.name == "REJECT":
+                raise BudgetExceededError(f"Token budget exhausted for: {step.name}")
             if action.name == "SKIP":
                 step.status = StepStatus.SKIPPED
                 step.result = f"[Budget skipped] Token budget exhausted for: {step.name}"
                 return
 
-        # Model routing
-        llm: BaseLLMProvider = self.llm
-        if self._model_router and budget and budget.should_degrade():
-            llm = self._model_router.select(complexity="simple", degraded=True)
-        elif self._model_router is not None and self._model_router.bandit_active:
-            llm = self._model_router.select(
-                complexity=str(self._context.get("complexity", "moderate")),
-                tags=list(self._context.get("tags") or []),
-                prompt_tokens=estimated_tokens // 2,
-            )
-
+        actual_tokens = 0
         t0 = time.monotonic()
-        response = await llm.complete(messages, temperature=0.4, max_tokens=4096)
+        try:
+            llm: BaseLLMProvider = self.llm
+            if self._model_router and budget and budget.should_degrade():
+                llm = self._model_router.select(
+                    complexity="simple", degraded=True, prompt_tokens=estimated_input
+                )
+            elif self._model_router is not None and self._model_router.bandit_active:
+                llm = self._model_router.select(
+                    complexity=str(self._context.get("complexity", "moderate")),
+                    tags=list(self._context.get("tags") or []),
+                    prompt_tokens=estimated_input,
+                )
+            response = await llm.complete(messages, temperature=0.4, max_tokens=max_output)
+            actual_tokens = max(0, response.tokens_used or 0)
+        finally:
+            if budget:
+                budget.settle(reserved, actual_tokens)
         duration = (time.monotonic() - t0) * 1000
 
         step.result = response.content
@@ -580,9 +592,6 @@ class ChainOfThought:
             step.confidence = 0.7
         else:
             step.confidence = 0.5
-
-        if budget and response.tokens_used:
-            budget.record(response.tokens_used)
 
         node = ThoughtNode(
             step=len(self.chain) + 1,

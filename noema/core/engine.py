@@ -386,6 +386,11 @@ class NoemaEngine:
         # A crashed previous task must not leak its bandit selections into this
         # task's verification verdict.
         self.model_router.discard_pending_outcomes()
+        task_budget = TokenBudget(
+            max_tokens=self.token_budget.max_tokens,
+            warn_at=self.token_budget.warn_at,
+            hard_cap_at=self.token_budget.hard_cap_at,
+        )
 
         # Check for existing checkpoint (resumable execution). The checkpoint
         # file is kept until the run completes: if the process crashes mid-run
@@ -395,6 +400,7 @@ class NoemaEngine:
         if ckpt:
             log.info("resuming_from_checkpoint", task=task.id, steps=len(ckpt.completed_steps))
             resume_context = dict(ckpt.step_results or {})
+            task_budget.record(max(0, ckpt.token_budget_used))
 
         thought = ThoughtProcess(task_id=task.id)
         t0 = time.perf_counter()
@@ -407,7 +413,7 @@ class NoemaEngine:
             attributes={
                 "task_id": task.id,
                 "complexity": task.complexity.value,
-                "tenant_id": self._tenant_id,
+                "tenant_id": get_tenant_id(),
             },
         )
 
@@ -467,12 +473,12 @@ class NoemaEngine:
             )
             knowledge_context = f"{knowledge_context}\n\n{memory_context}"
 
-        self.cot = ChainOfThought(
+        cot = ChainOfThought(
             self.llm,
             on_step_start=on_step_start or self._on_step_start,
             on_step_end=on_step_end or self._on_step_end,
             model_router=self.model_router,
-            token_budget=self.token_budget,
+            token_budget=task_budget,
         )
 
         reflexion_state: ReflexionState | None = None
@@ -482,7 +488,7 @@ class NoemaEngine:
         if self.llm.name != "fallback":
             for reflexion_attempt in range(1, 4):
                 reasoning_result = await self.healer.execute_with_healing(
-                    self.cot.reason,
+                    cot.reason,
                     task_description=f"{task.title}: {task.description}",
                     task_tags=task.tags,
                     requirements=[r.model_dump() for r in task.requirements],
@@ -498,7 +504,7 @@ class NoemaEngine:
                     fallback={"raw": "Chain-of-Thought reasoning failed, using minimal fallback"},
                 )
 
-                for node in self.cot.chain:
+                for node in cot.chain:
                     thought.add_step(
                         node.role, node.prompt[:200], node.response[:200], node.confidence
                     )
@@ -557,13 +563,11 @@ class NoemaEngine:
                                     tenant_id=get_tenant_id(),
                                     session_id=self.tracer.current_span_id,
                                     attempt=reflexion_attempt + 1,
-                                    completed_steps=[n.name for n in self.cot.chain if n.name],
+                                    completed_steps=[n.name for n in cot.chain if n.name],
                                     step_results={
-                                        n.name: n.response for n in self.cot.chain if n.name
+                                        n.name: n.response for n in cot.chain if n.name
                                     },
-                                    token_budget_used=getattr(self.token_budget, "_used", 0)
-                                    if self.token_budget
-                                    else 0,
+                                    token_budget_used=task_budget.used,
                                     context={"reflexion_state": reflexion_state.error_summary},
                                 )
                             )
@@ -571,12 +575,12 @@ class NoemaEngine:
                             log.warning(
                                 "checkpoint_save_failed", task=task.id, error=str(exc)[:200]
                             )
-                        self.cot = ChainOfThought(
+                        cot = ChainOfThought(
                             self.llm,
                             on_step_start=on_step_start or self._on_step_start,
                             on_step_end=on_step_end or self._on_step_end,
                             model_router=self.model_router,
-                            token_budget=self.token_budget,
+                            token_budget=task_budget,
                         )
                         continue
                 except Exception as e:
@@ -606,7 +610,7 @@ class NoemaEngine:
 
         else:
             reasoning_result = await self._kernel_based_reasoning(task, thought)
-            for node in self.cot.chain if self.cot else []:
+            for node in cot.chain:
                 thought.add_step(node.role, node.prompt[:200], node.response[:200], node.confidence)
             solution = await self._assemble_solution_from_reasoning(task, reasoning_result)
             solution = self._evaluate_quality(solution, thought)

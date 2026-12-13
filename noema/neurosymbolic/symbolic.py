@@ -528,7 +528,9 @@ class SymbolicEngine:
                         solution_keys=list(solution.keys()),
                     )
                     self._feedback.set(
-                        CEGISFeedback(verdict="FAIL_CLOSED", reason="no formal constraints to verify")
+                        CEGISFeedback(
+                            verdict="FAIL_CLOSED", reason="no formal constraints to verify"
+                        )
                     )
                     return False, ["no_formal_constraints"]
 
@@ -567,8 +569,10 @@ class SymbolicEngine:
         is_valid, violations = await self._check_solution(solver, solution, task_graph)
         remaining = deadline - time.monotonic()
         if remaining <= 0 or "solver_unknown" in violations:
-            return False, violations or ["verification_timeout"], CEGISFeedback(
-                verdict="UNKNOWN", reason="verification incomplete"
+            return (
+                False,
+                violations or ["verification_timeout"],
+                CEGISFeedback(verdict="UNKNOWN", reason="verification incomplete"),
             )
         solver.set(timeout=max(1, int(remaining * 1000)))
         feedback = _extract_cegis_feedback(solver, is_valid, task_graph.variables)
