@@ -164,7 +164,8 @@ def _parse_pytest_counts(output: str, returncode: int) -> tuple[int, int]:
         failed += int(match_errors.group(1))
     if not match_passed and not match_failed and not match_errors:
         passed = 1 if returncode == 0 else 0
-        failed = 0 if returncode == 0 else 1
+    if returncode != 0:
+        failed = max(1, failed)
     return passed, failed
 
 
@@ -202,6 +203,7 @@ class SandboxConfig:
     lint_config_path: str = ""
     type_check_enabled: bool = True
     run_enabled: bool = True
+    allow_trusted_local_execution: bool = False
     test_enabled: bool = True
     max_parallel: int = 4
     temp_dir: str = ""
@@ -358,8 +360,14 @@ class LocalEnvironment(Environment):
             ) as pool:
                 list(pool.map(_lint, range(len(files)), files))
         except subprocess.TimeoutExpired:
+            for vr in result.files:
+                vr.lint_passed = False
+                vr.lint_errors.append("Sandbox lint stage failed")
             log.warning("lint_timeout")
         except Exception as e:
+            for vr in result.files:
+                vr.lint_passed = False
+                vr.lint_errors.append("Sandbox lint stage failed")
             log.warning("lint_direct_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -423,6 +431,9 @@ class LocalEnvironment(Environment):
             await asyncio.gather(*(_run_one(i, f) for i, f in enumerate(files)))
 
         except Exception as e:
+            for vr in result.files:
+                vr.run_passed = False
+                vr.run_errors = "Sandbox staging or execution failed"
             log.warning("run_code_direct_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -466,8 +477,10 @@ class LocalEnvironment(Environment):
                     combined, proc.returncode or 0
                 )
             except TimeoutError:
+                result.tests_failed = max(1, result.tests_failed)
                 log.warning("tests_timeout")
             except Exception as e:
+                result.tests_failed = max(1, result.tests_failed)
                 log.warning("test_direct_error", error=str(e))
             finally:
                 if proc is not None and proc.returncode is None:
@@ -475,6 +488,7 @@ class LocalEnvironment(Environment):
                     await proc.wait()
 
         except Exception as e:
+            result.tests_failed = max(1, result.tests_failed)
             log.warning("test_direct_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -495,7 +509,7 @@ class DockerEnvironment(Environment):
         return _check_docker()
 
     def docker_run_flags(self) -> list[str]:
-        flags = ["--rm"]
+        flags = ["--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128"]
         if self.config.network_isolation:
             flags.append("--network=none")
         flags.extend(
@@ -571,6 +585,9 @@ class DockerEnvironment(Environment):
                             await proc.wait()
 
         except Exception as e:
+            for vr in result.files:
+                vr.lint_passed = False
+                vr.lint_errors.append("Sandbox lint stage failed")
             log.warning("lint_docker_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -606,7 +623,7 @@ class DockerEnvironment(Environment):
                             "/sandbox",
                             self.config.docker_image,
                             "python",
-                            f"/sandbox/{file_path.name}",
+                            f"/sandbox/{file_path.relative_to(tmp_dir).as_posix()}",
                             stdout=asyncio.subprocess.PIPE,
                             stderr=asyncio.subprocess.PIPE,
                         )
@@ -638,6 +655,9 @@ class DockerEnvironment(Environment):
             await asyncio.gather(*(_run_one(i, f) for i, f in enumerate(files)))
 
         except Exception as e:
+            for vr in result.files:
+                vr.run_passed = False
+                vr.run_errors = "Sandbox staging or execution failed"
             log.warning("run_code_docker_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -680,8 +700,10 @@ class DockerEnvironment(Environment):
                     combined, proc.returncode or 0
                 )
             except TimeoutError:
+                result.tests_failed = max(1, result.tests_failed)
                 log.warning("tests_docker_timeout")
             except Exception as e:
+                result.tests_failed = max(1, result.tests_failed)
                 log.warning("test_docker_error", error=str(e))
             finally:
                 if proc is not None and proc.returncode is None:
@@ -689,6 +711,7 @@ class DockerEnvironment(Environment):
                     await proc.wait()
 
         except Exception as e:
+            result.tests_failed = max(1, result.tests_failed)
             log.warning("test_docker_error", error=str(e))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)

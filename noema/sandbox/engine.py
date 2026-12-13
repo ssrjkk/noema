@@ -121,8 +121,7 @@ class SandboxEngine:
         if not self._warned_local_fallback:
             log.warning(
                 "sandbox_docker_unavailable_fallback_to_local",
-                hint="Code will run on the host with rlimits only. "
-                "Install Docker for full isolation (network blocking, container sandbox).",
+                hint="Local static checks only unless trusted local execution is explicitly enabled.",
             )
             self._warned_local_fallback = True
         return self._local
@@ -240,19 +239,44 @@ class SandboxEngine:
             )
             result.files.append(vr)
 
-        env = self._pick_env()
+        env = await asyncio.to_thread(self._pick_env)
         if self.config.lint_enabled:
             result = await env.lint(result, files)
 
-        if self.config.run_enabled:
-            result = await env.run_code(result, files)
+        # A rejected sibling can still be imported by another file or pytest.
+        # Never execute any part of a batch that failed preflight.
+        preflight_ok = all(
+            vr.ast_valid and vr.static_passed and vr.lint_passed for vr in result.files
+        )
+        has_python = any(vr.language == "python" for vr in result.files)
+        execution_requested = (self.config.run_enabled and has_python) or run_tests
+        local_execution_blocked = (
+            execution_requested
+            and env is self._local
+            and not self.config.allow_trusted_local_execution
+        )
+        if preflight_ok and not local_execution_blocked and self.config.enabled:
+            if self.config.run_enabled:
+                result = await env.run_code(result, files)
+            if run_tests and self.config.test_enabled:
+                result = await env.run_tests(result, files)
+        elif local_execution_blocked and preflight_ok:
+            for vr in result.files:
+                vr.run_passed = False
+                vr.run_errors = "Docker isolation required for untrusted execution"
 
-        if run_tests and self.config.test_enabled:
-            result = await env.run_tests(result, files)
-
-        result.all_valid = all(
-            vr.ast_valid and vr.static_passed and vr.lint_passed and vr.run_passed
-            for vr in result.files
+        tests_ok = not run_tests or (
+            self.config.test_enabled and result.tests_passed > 0 and result.tests_failed == 0
+        )
+        result.all_valid = (
+            bool(result.files)
+            and self.config.enabled
+            and not local_execution_blocked
+            and tests_ok
+            and all(
+                vr.ast_valid and vr.static_passed and vr.lint_passed and vr.run_passed
+                for vr in result.files
+            )
         )
         result.total_duration_ms = (time.monotonic() - t0) * 1000
 
@@ -262,6 +286,11 @@ class SandboxEngine:
             f"{passed}/{total} files valid"
             f"{f', tests: {result.tests_passed}/{result.tests_passed + result.tests_failed}' if run_tests else ''}"
         )
+
+        if local_execution_blocked and preflight_ok:
+            result.summary += "; Docker isolation required"
+        elif run_tests and not tests_ok:
+            result.summary += "; requested tests did not pass"
 
         log.info(
             "sandbox_result",

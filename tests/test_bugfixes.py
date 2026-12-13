@@ -149,6 +149,7 @@ async def test_sandbox_counts_green_tests():
     engine = SandboxEngine(
         config=SandboxConfig(
             enabled=True,
+            allow_trusted_local_execution=True,
             lint_enabled=False,
             type_check_enabled=False,
             run_enabled=False,
@@ -180,6 +181,7 @@ async def test_sandbox_counts_failing_tests():
     engine = SandboxEngine(
         config=SandboxConfig(
             enabled=True,
+            allow_trusted_local_execution=True,
             lint_enabled=False,
             type_check_enabled=False,
             run_enabled=False,
@@ -201,6 +203,7 @@ async def test_sandbox_counts_failing_tests():
     )
     assert result.tests_passed == 0
     assert result.tests_failed == 1
+    assert result.all_valid is False
 
 
 # ── BUG3: sandbox max_parallel bounds concurrency ────────────────────────
@@ -211,6 +214,7 @@ async def test_sandbox_max_parallel_serializes_execution():
     engine = SandboxEngine(
         config=SandboxConfig(
             enabled=True,
+            allow_trusted_local_execution=True,
             lint_enabled=False,
             type_check_enabled=False,
             run_enabled=True,

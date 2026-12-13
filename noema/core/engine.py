@@ -112,6 +112,7 @@ def _sandbox_config_from_settings(sb: SandboxSettings) -> SandboxConfig:
         max_cpus=sb.max_cpus,
         network_isolation=sb.network_disabled,
         docker_image=sb.docker_image,
+        allow_trusted_local_execution=sb.allow_trusted_local_execution,
     )
 
 

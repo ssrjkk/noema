@@ -765,7 +765,7 @@ class TestLocalRunTests:
         with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
             result = await local_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("tests_timeout")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
         mock_proc.kill.assert_called_once()
         mock_proc.wait.assert_awaited_once()
 
@@ -781,7 +781,7 @@ class TestLocalRunTests:
         with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
             result = await local_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("test_direct_error", error="boom")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
         mock_proc.kill.assert_called_once()
 
     @pytest.mark.asyncio
@@ -823,7 +823,7 @@ class TestLocalRunTests:
         ):
             result = await local_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("test_direct_error", error="disk full")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
         assert not work.exists()
 
     @pytest.mark.asyncio
@@ -1203,7 +1203,7 @@ class TestDockerRunTests:
         with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
             result = await docker_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("tests_docker_timeout")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
 
     @pytest.mark.asyncio
     async def test_tests_generic_exception(self, docker_env: DockerEnvironment, mock_log):
@@ -1217,7 +1217,7 @@ class TestDockerRunTests:
         with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
             result = await docker_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("test_docker_error", error="boom")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
 
     @pytest.mark.asyncio
     async def test_tests_kills_hung_proc(self, docker_env: DockerEnvironment):
@@ -1246,7 +1246,7 @@ class TestDockerRunTests:
         ):
             result = await docker_env.run_tests(result, files)
         mock_log.warning.assert_called_once_with("test_docker_error", error="disk full")
-        assert (result.tests_passed, result.tests_failed) == (0, 0)
+        assert (result.tests_passed, result.tests_failed) == (0, 1)
         assert not work.exists()
 
     @pytest.mark.asyncio

@@ -348,3 +348,41 @@ def test_pick_env_uses_docker_when_image_present(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc())
     assert isinstance(engine._pick_env(), DockerEnvironment)
+
+
+async def test_untrusted_code_never_falls_back_to_host(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    engine = SandboxEngine(config=SandboxConfig(lint_enabled=False))
+    engine._has_docker = False
+    engine._has_bwrap = False
+    run = AsyncMock()
+    monkeypatch.setattr(engine._local, "run_code", run)
+    result = await engine.validate_files(
+        [{"path": "main.py", "language": "python", "content": "x = 1\n"}]
+    )
+    assert not result.all_valid
+    assert "Docker isolation required" in result.summary
+    run.assert_not_awaited()
+
+
+async def test_invalid_sibling_prevents_all_execution(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    engine = SandboxEngine(config=SandboxConfig(lint_enabled=False))
+    engine._has_docker = False
+    engine._has_bwrap = False
+    run = AsyncMock()
+    tests = AsyncMock()
+    monkeypatch.setattr(engine._local, "run_code", run)
+    monkeypatch.setattr(engine._local, "run_tests", tests)
+    result = await engine.validate_files(
+        [
+            {"path": "bad.py", "language": "python", "content": "x = missing()\n"},
+            {"path": "test_ok.py", "language": "python", "content": "assert True\n"},
+        ],
+        run_tests=True,
+    )
+    assert not result.all_valid
+    run.assert_not_awaited()
+    tests.assert_not_awaited()

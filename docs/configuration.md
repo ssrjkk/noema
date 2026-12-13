@@ -198,3 +198,13 @@ isolated end to end. For production use a separate Noema instance and data direc
 per trust boundary, with its own master key. Do not expose a master key to tenants.
 The caller-supplied `X-Tenant-ID` header is not an authentication mechanism and
 does not override the identity bound to the API key.
+
+### Sandbox execution boundary
+
+Generated code and tests require Docker by default. If the image or daemon is
+unavailable, local static checks remain available but execution cannot produce a
+passing verdict. Only for trusted local development, explicitly enable
+`NOEMA_SANDBOX__ALLOW_TRUSTED_LOCAL_EXECUTION=true`. Resource limits and
+bubblewrap's host filesystem mount do not provide equivalent isolation.
+A failed static check blocks execution of the entire batch. Requested tests must
+actually pass; missing tests, failed tests and execution errors block the verdict.

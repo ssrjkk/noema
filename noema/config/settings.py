@@ -285,6 +285,10 @@ class SandboxSettings(BaseSettings):
     max_cpus: float = Field(default=0.5, gt=0)
     network_disabled: bool = Field(default=True)
     read_only_root: bool = Field(default=True)
+    allow_trusted_local_execution: bool = Field(
+        default=False,
+        description="Unsafe development opt-in: allow trusted code to execute on the host",
+    )
     verify_think: bool = Field(
         default=True,
         description="Validate every generated Python block with the static pass "
