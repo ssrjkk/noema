@@ -169,7 +169,7 @@ async def test_health_endpoint(monkeypatch):
     )
     result = await srv.health()
     assert result.status == "ok"
-    assert result.version == "1.0.0"
+    assert result.version == srv.__version__
     assert result.db == "ok"
     assert result.workers["workers_busy"] == 1
 

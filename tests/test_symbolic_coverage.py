@@ -332,7 +332,7 @@ class TestZ3UnavailablePredicate:
 class TestParseTaskMaxConstraints:
     @pytest.mark.asyncio
     async def test_max_constraints_limits_requirements(self):
-        """break when max_constraints reached for requirements."""
+        """Reject oversized contracts rather than verify a truncated subset."""
         engine = SymbolicEngine(max_constraints=1)
         # Mock _parse_requirement to avoid real z3.
         engine._parse_requirement = AsyncMock(
@@ -345,13 +345,12 @@ class TestParseTaskMaxConstraints:
                 {"name": "c", "type": "numeric", "min": 0, "max": 3},
             ],
         }
-        graph = await engine.parse_task(task)
-        # Only 1 requirement should be parsed before the break.
-        assert len(graph.requirements) == 1
+        with pytest.raises(ValueError, match="formal constraint limit exceeded"):
+            await engine.parse_task(task)
 
     @pytest.mark.asyncio
     async def test_max_constraints_limits_constraints(self):
-        """break when max_constraints reached for constraints."""
+        """The same limit applies to constraints."""
         engine = SymbolicEngine(max_constraints=1)
         engine._parse_requirement = AsyncMock(return_value=None)
         engine._parse_constraint = AsyncMock(
@@ -364,8 +363,8 @@ class TestParseTaskMaxConstraints:
                 {"name": "c2", "condition": "false"},
             ],
         }
-        graph = await engine.parse_task(task)
-        assert len(graph.constraints) == 1
+        with pytest.raises(ValueError, match="formal constraint limit exceeded"):
+            await engine.parse_task(task)
 
 
 # ---------------------------------------------------------------------------
