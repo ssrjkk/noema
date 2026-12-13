@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from noema.neurosymbolic.symbolic import (
     _candidate_name,
     _coerce_int,
@@ -17,20 +19,20 @@ def test_to_num_bool_returns_none():
     assert _to_num(False) is None
 
 
-def test_to_num_int_returns_float():
+def test_to_num_int_preserves_exact_integer():
     assert _to_num(42) == 42.0
     assert _to_num(0) == 0.0
     assert _to_num(-10) == -10.0
 
 
-def test_to_num_float_returns_float():
-    assert _to_num(3.14) == 3.14
+def test_to_num_float_uses_decimal_representation():
+    assert _to_num(3.14) == Fraction("3.14")
     assert _to_num(0.0) == 0.0
 
 
 def test_to_num_string_valid():
     assert _to_num("42") == 42.0
-    assert _to_num("3.14") == 3.14
+    assert _to_num("3.14") == Fraction("3.14")
     assert _to_num("  100  ") == 100.0
     assert _to_num("-5.5") == -5.5
 
@@ -155,3 +157,11 @@ def test_render_bounds_integer_formatting():
 def test_render_bounds_float_formatting():
     result = _render_bounds("ratio", 0.1, 0.9)
     assert result == "ratio in [0.1, 0.9]"
+
+
+def test_exact_number_rejects_non_finite_and_oversized_exponents():
+    assert _to_num(2**53 + 1) == 2**53 + 1
+    assert _to_num("0.10000000000000001") != _to_num("0.1")
+    assert _to_num("1e1000000") is None
+    assert _to_num(float("inf")) is None
+    assert _to_num(float("nan")) is None

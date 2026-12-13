@@ -104,12 +104,17 @@ def _render_bounds(
     name: str, lower: Fraction | int | float | None, upper: Fraction | int | float | None
 ) -> str:
     """Human-readable description of an extracted ``(min, max)`` range."""
+    def display(value: Fraction | int | float) -> str:
+        if isinstance(value, float):
+            return format(value, "g")
+        return str(value)
+
     if lower is not None and upper is not None:
-        return f"{name} in [{lower}, {upper}]"
+        return f"{name} in [{display(lower)}, {display(upper)}]"
     if lower is not None:
-        return f"{name} >= {lower}"
+        return f"{name} >= {display(lower)}"
     if upper is not None:
-        return f"{name} <= {upper}"
+        return f"{name} <= {display(upper)}"
     return ""
 
 

@@ -34,11 +34,9 @@ def atomic_write_json(path: Path, data: Any, backup: bool = True, backup_count: 
             json.dump(data, f, ensure_ascii=False, indent=2, default=str)
             f.flush()
             os.fsync(f.fileno())
-        # On Windows, dst must not exist for os.replace
-        if path.is_file():
-            os.replace(tmp_path, path)
-        else:
-            os.rename(tmp_path, path)
+        # os.replace supports both absent and existing files; avoid a
+        # check-then-rename race between simultaneous writers.
+        os.replace(tmp_path, path)
         # Durability: fsync the directory so the rename survives a power loss
         # (best-effort; not supported on all platforms/filesystems).
         with contextlib.suppress(OSError):
