@@ -535,7 +535,7 @@ class TestLocalLint:
         ):
             result = await local_env.lint(result, files)
         mock_log.warning.assert_called_once_with("lint_timeout")
-        assert result.files[0].lint_passed is True
+        assert result.files[0].lint_passed is False
         assert not work.exists()
 
     @pytest.mark.asyncio
@@ -551,7 +551,7 @@ class TestLocalLint:
         ):
             result = await local_env.lint(result, files)
         mock_log.warning.assert_called_once_with("lint_direct_error", error="boom")
-        assert result.files[0].lint_passed is True
+        assert result.files[0].lint_passed is False
         assert not work.exists()
 
     @pytest.mark.asyncio
@@ -688,7 +688,7 @@ class TestLocalRunCode:
         ):
             result = await local_env.run_code(result, files)
         mock_log.warning.assert_called_once_with("run_code_direct_error", error="disk full")
-        assert result.files[0].run_passed is True
+        assert result.files[0].run_passed is False
         assert not work.exists()
 
     @pytest.mark.asyncio
@@ -983,7 +983,7 @@ class TestDockerLint:
         ):
             result = await docker_env.lint(result, files)
         mock_log.warning.assert_called_once_with("lint_docker_error", error="disk full")
-        assert result.files[0].lint_passed is True
+        assert result.files[0].lint_passed is False
         assert not work.exists()
 
     @pytest.mark.asyncio
@@ -1115,7 +1115,7 @@ class TestDockerRunCode:
         ):
             result = await docker_env.run_code(result, files)
         mock_log.warning.assert_called_once_with("run_code_docker_error", error="disk full")
-        assert result.files[0].run_passed is True
+        assert result.files[0].run_passed is False
         assert not work.exists()
 
     @pytest.mark.asyncio

@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOEMA — 3D Neural Connectome Brain &amp; Z3 Verification</title>
-  <meta name="description" content="Noema — нейросимвольный движок: LLM предлагает решение, Z3 доказывает его формально, Docker-песочница валидирует код до PR. 3D-коннектом из 95 000 нейронов — витрина тракта задачи. FastAPI, gRPC-федерация, MCP, 2 782 тест.">
+  <title>Noema — нейросимвольный движок для разработки ПО</title>
+  <meta name="description" content="Noema — open-source движок для генерации и проверки инженерных решений. Z3 проверяет формальные ограничения, Docker запускает тесты. Интерактивная демонстрация архитектуры.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="SSRJKK">
-  <meta property="og:title" content="NOEMA — 3D Neural Connectome Brain &amp; Z3 Verification">
-  <meta property="og:description" content="Noema — нейросимвольный движок: LLM предлагает решение, Z3 доказывает его формально, Docker-песочница валидирует код до PR. 3D-коннектом из 95 000 нейронов. FastAPI, gRPC-федерация, MCP, 2 782 тест.">
+  <meta property="og:title" content="Noema — нейросимвольный движок для разработки ПО">
+  <meta property="og:description" content="Генерация кода, проверка формальных ограничений, память и изолированное тестирование. Интерактивная демонстрация архитектуры Noema.">
   <meta property="og:url" content="https://ssrjkk.github.io/noema/">
   <meta property="og:locale" content="ru_RU">
   <meta property="og:image" content="https://ssrjkk.github.io/noema/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="NOEMA — 3D Neural Connectome Brain &amp; Z3 Verification">
-  <meta name="twitter:description" content="Нейросимвольный движок: LLM предлагает, Z3 доказывает, песочница валидирует до PR. Витрина — 3D-коннектом из 95 000 нейронов.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Noema — нейросимвольный движок для разработки ПО">
+  <meta name="twitter:description" content="Генерация и проверка инженерных решений. Интерактивная демонстрация архитектуры Noema.">
   <meta name="twitter:image" content="https://ssrjkk.github.io/noema/og-card.png">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='12'%20fill='%2304070D'/%3E%3Cg%20stroke='%2338BDF8'%20stroke-width='3.5'%20stroke-linecap='round'%20opacity='.85'%3E%3Cpath%20d='M32%2032L14%2015M32%2032L50%2013M32%2032L52%2047M32%2032L15%2050'/%3E%3C/g%3E%3Ccircle%20cx='32'%20cy='32'%20r='7.5'%20fill='%23818CF8'/%3E%3Ccircle%20cx='14'%20cy='15'%20r='4.5'%20fill='%2338BDF8'/%3E%3Ccircle%20cx='50'%20cy='13'%20r='4.5'%20fill='%2334D399'/%3E%3Ccircle%20cx='52'%20cy='47'%20r='4.5'%20fill='%23FB7185'/%3E%3Ccircle%20cx='15'%20cy='50'%20r='4.5'%20fill='%2338BDF8'/%3E%3C/svg%3E">
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="favicon.ico">
@@ -34,7 +34,7 @@
       --bg-panel: rgba(8, 12, 20, 0.72);
       --ink-primary: #F4F7FB;
       --ink-secondary: #94A3B8;
-      --ink-muted: #526075;
+      --ink-muted: #94A3B8;
       --border-subtle: rgba(148, 163, 184, 0.14);
       --border-glow: rgba(56, 189, 248, 0.45);
       --cyan-pulse: #38BDF8;
@@ -116,7 +116,7 @@
     .story-column {
       position: relative;
       z-index: 10;
-      width: min(430px, 92vw);
+      width: min(480px, calc(100% - 32px));
       margin-left: clamp(16px, 3.5vw, 52px);
       padding-top: 80px;
       padding-bottom: 24vh;
@@ -124,10 +124,11 @@
       transition: opacity 0.25s ease, transform 0.25s ease;
     }
 
-    .story-column.is-hidden { opacity: 0; transform: translateX(-28px); }
+    .story-column.is-hidden { opacity: 0; transform: translateX(-28px); pointer-events: none; visibility: hidden; }
 
     .story-step {
       min-height: 82vh;
+      scroll-margin-top: 60px;
       display: flex;
       flex-direction: column;
       justify-content: center;
@@ -152,7 +153,10 @@
     .inspector-dock {
       position: fixed;
       top: 64px; right: 20px;
-      width: 316px;
+      width: min(340px, calc(100vw - 32px));
+      max-height: calc(100dvh - 144px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
       z-index: 25;
       background: rgba(7, 11, 19, 0.78);
       backdrop-filter: blur(20px);
@@ -224,16 +228,38 @@
     .smt-toggle.violated { background: rgba(251, 113, 133, 0.14); border-color: rgba(251, 113, 133, 0.5); }
 
     @media (max-width: 767px) {
+      .story-column { margin-inline: 16px; padding-top: 70px; padding-bottom: 100px; }
+      .story-step { min-height: 0; padding: 36vh 0 24px; }
+      .story-step:first-child { padding-top: 10vh; }
       .locus-card {
-        background: linear-gradient(180deg, rgba(4,7,13,.30), rgba(4,7,13,.70));
-        backdrop-filter: blur(4px);
+        padding: 20px;
+        background: rgba(4,7,13,.94);
+        backdrop-filter: blur(8px);
       }
+      .top-hud { gap: 8px; }
+      .top-hud .hud-brand { font-size: 12px; letter-spacing: .08em; }
+      .top-hud .hud-brand-detail, #btnCameraSync, #btnToggleRotate { display: none; }
+      .top-hud .ctrl-btn, .bottom-dock .ctrl-btn { min-height: 36px; display: inline-flex; align-items: center; }
+      .inspector-dock { right: 16px; }
+      .bottom-dock { bottom: max(10px, env(safe-area-inset-bottom)); }
+      #webglViewport { touch-action: pan-y; }
       .locus-card h1, .locus-card h2, .locus-card p, .locus-card code {
         text-shadow: 0 1px 10px rgba(2,3,6,.95);
       }
     }
 
     .noema-start { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 16px; }
+    .product-summary { font-size: 15px; line-height: 1.7; color: #CBD5E1; margin: 0 0 20px; }
+    .product-facts { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:8px; margin: 0 0 20px; }
+    .product-facts a { padding:12px 9px; background:#080E19; border:1px solid #29364A; border-radius:8px; text-decoration:none; }
+    .product-facts a:hover { border-color:var(--cyan-pulse); }
+    .product-facts strong { display:block; font-size:12px; color:#F4F7FB; margin-top:5px; }
+    .product-facts span { font:10px/1.4 'JetBrains Mono',monospace; color:#94A3B8; }
+    .demo-note { font-size:12px; line-height:1.6; color:#94A3B8; margin-top:12px; }
+    .skip-link { position:fixed; top:8px; left:8px; z-index:100; padding:10px 16px; background:#F4F7FB; color:#04070D; transform:translateY(-200%); }
+    .skip-link:focus { transform:none; }
+    .locus-card h1, .locus-card h2 { overflow-wrap:anywhere; }
+    @media (max-width:360px) { .product-facts { grid-template-columns:1fr; } }
     .noema-primary, .noema-secondary {
       display:inline-flex; align-items:center; justify-content:center; gap:8px;
       padding:11px 16px; min-height:44px; border-radius:8px; font-size:13px;
@@ -258,6 +284,8 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#storyColumn">К содержанию</a>
+  <noscript><div style="position:relative;z-index:35;padding:64px 16px 12px;background:#080E19;color:#F4F7FB">Интерактивная модель требует JavaScript. Описание архитектуры и ссылки на документацию доступны ниже.</div></noscript>
 
   <div id="webglViewport" role="img" aria-label="Интерактивная 3D-модель мозга Noema из 95 000 нейронов">
     <canvas id="brainFallback" aria-hidden="true"></canvas>
@@ -267,12 +295,12 @@
 
   <header class="top-hud flex items-center justify-between px-3 sm:px-5 font-mono-tech text-[11px] text-[#94A3B8]">
     <div class="flex items-center gap-3 min-w-0">
-      <span class="flex items-center gap-2 text-[#F4F7FB] font-semibold tracking-wider truncate">
+      <span class="hud-brand flex items-center gap-2 text-[#F4F7FB] font-semibold tracking-wider truncate">
         <span class="w-2 h-2 rounded-full bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]" aria-hidden="true"></span>
-        NOEMA // 3D NEURAL CONNECTOME
+        NOEMA <span class="hud-brand-detail">/ CONNECTOME</span>
       </span>
       <span class="hidden lg:inline text-[#334155]" aria-hidden="true">|</span>
-      <span class="hidden lg:inline text-[#94A3B8]">95,000 NEURONS · 135,000 SYNAPSES · 2,782 TESTS</span>
+      <span class="hidden lg:inline text-[#94A3B8]">95,000 VISUAL NEURONS · OFFLINE DEMO</span>
       <button id="btnCameraSync" class="ctrl-btn py-0.5 px-2 text-[9.5px] active" aria-pressed="true" data-desc="камера следует за скроллом">СКРОЛЛ: СИНХР</button>
       <span class="hidden sm:inline px-2 py-0.5 rounded bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[#38BDF8] text-[9.5px]">STATIC DEMO</span>
     </div>
@@ -288,7 +316,7 @@
       <button id="btnToggleInspector" class="ctrl-btn py-0.5 px-2 text-[9.5px] xl:hidden" aria-expanded="false" aria-controls="inspectorDock">Z3 &amp; Vm</button>
       <button id="btnToggleStory" class="ctrl-btn py-0.5 px-2 text-[9.5px]" aria-pressed="false" data-desc="текстовая колонка рядом с моделью">ПОЛНЫЙ ЭКРАН</button>
       <span id="hudScaleReadout" class="hidden sm:inline text-[#38BDF8] w-14 text-right">1.00×</span>
-      <span id="hudFpsReadout" class="hidden md:inline text-[#34D399] w-16 text-right">60 FPS</span>
+      <span id="hudFpsReadout" class="hidden md:inline text-[#34D399] w-16 text-right">— FPS</span>
       <a class="ctrl-btn py-0.5 px-2 text-[9.5px]" href="https://github.com/ssrjkk/noema" target="_blank" rel="noopener" aria-label="Репозиторий Noema на GitHub">GITHUB ↗</a>
     </div>
   </header>
@@ -308,7 +336,7 @@
         Цельный 3D-коннектом · 95,000 нейронов
       </div>
       <div id="inspectorLocusCoord" class="text-[10px] text-[#38BDF8] mt-0.5">
-        ssrjkk/noema · 160 modules · 43,463 LOC
+        ssrjkk/noema · architecture demo
       </div>
     </div>
 
@@ -384,36 +412,29 @@ Interactive browser showcase (not live Z3).</pre>
     <section class="story-step" data-step="0" id="step-0">
       <div class="locus-card is-active">
         <div class="font-mono-tech text-[10.5px] tracking-widest uppercase text-[#38BDF8] mb-2">
-          LOCUS 00 // NOEMA NEUROSYMBOLIC ENGINE
+          OPEN SOURCE / PYTHON / NEUROSYMBOLIC AI
         </div>
         <h1 class="font-display text-4xl sm:text-[42px] font-bold leading-[1.06] tracking-tight text-[#F4F7FB] mb-3">
-          <span class="text-[#38BDF8]">Noema</span> — инженерный разум с проверяемым результатом.
+          <span class="text-[#38BDF8]">Noema</span> — генерация кода с проверкой ограничений.
         </h1>
-        <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
-          LLM предлагает решение, <strong>Z3</strong> проверяет формализованные контракты, а <strong>Docker-песочница</strong> валидирует код до создания PR. Интерактивный коннектом из 95 000 визуальных нейронов показывает этот маршрут; это симуляция, а не работающая нейросеть или live-проверка.
+        <p class="product-summary">
+          Движок принимает инженерную задачу, подбирает LLM, извлекает знания из памяти и проверяет кандидат на соответствие формальным ограничениям. Для исполнения и тестирования кода используется Docker.
         </p>
-        <div class="grid grid-cols-3 gap-2 mb-4 font-mono-tech text-[10px]">
-          <div class="p-2 rounded-lg bg-[#04070D]/90 border border-[#94A3B8]/15">
-            <div class="text-[#526075]">TESTS</div>
-            <div class="text-[#F4F7FB] font-semibold text-xs">2,782</div>
-          </div>
-          <div class="p-2 rounded-lg bg-[#04070D]/90 border border-[#94A3B8]/15">
-            <div class="text-[#526075]">MODULES</div>
-            <div class="text-[#38BDF8] font-semibold text-xs">160 · 43,463 LOC</div>
-          </div>
-          <div class="p-2 rounded-lg bg-[#04070D]/90 border border-[#94A3B8]/15">
-            <div class="text-[#526075]">PYTHON CI</div>
-            <div class="text-[#34D399] font-semibold text-xs">3.12–3.14</div>
-          </div>
+        <div class="product-facts" aria-label="Ресурсы проекта">
+          <a href="https://github.com/ssrjkk/noema/actions"><span>CI / QA</span><strong>Результаты тестов ↗</strong></a>
+          <a href="https://github.com/ssrjkk/noema/blob/main/docs/configuration.md"><span>SETUP</span><strong>Настройки ↗</strong></a>
+          <a href="https://github.com/ssrjkk/noema/blob/main/docs/usage-guide.md"><span>GUIDE</span><strong>Примеры ↗</strong></a>
         </div>
         <div class="noema-start">
           <a href="https://github.com/ssrjkk/noema#quick-start" class="noema-primary">Запустить Noema <span aria-hidden="true">↗</span></a>
           <a href="https://github.com/ssrjkk/noema/blob/main/docs/architecture.md" class="noema-secondary">Архитектура ↗</a>
         </div>
         <div class="flex flex-wrap gap-2 pt-3 border-t border-[#94A3B8]/15">
-          <button id="btnTriggerCascade" class="ctrl-btn active">ИМПУЛЬС N-01 → N-05</button>
-          <button id="btnInjectUnsat" class="ctrl-btn crimson">ТЕСТ БЛОКИРОВКИ (UNSAT)</button>
+          <button id="btnStartWalkthrough" class="ctrl-btn active" aria-controls="inspectorDock">Запустить демо</button>
+          <button id="btnTriggerCascade" class="ctrl-btn">Показать импульс</button>
+          <button id="btnInjectUnsat" class="ctrl-btn crimson">Пример отклонения</button>
         </div>
+        <p class="demo-note">3D-коннектом — симуляция, не работающая нейросеть или live-проверка. Z3 подтверждает только закодированные ограничения, а не корректность всей программы.</p>
       </div>
     </section>
 
@@ -481,7 +502,7 @@ Interactive browser showcase (not live Z3).</pre>
           SymbolicEngine (Z3), AST &amp; Mutation Kill Score
         </h2>
         <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
-          Принцип <strong>Fail-Closed</strong>: <code>static.py</code> отсекает битый AST и небезопасные вызовы, <strong>Z3</strong> извлекает минимальный <code>unsat_core</code>, а <code>ASTContractMutator</code> проверяет, что сам контракт убивает мутантов, а не пропускает тавтологии.
+          Принцип <strong>Fail-Closed</strong>: <code>static.py</code> отсекает битый AST и небезопасные вызовы, <strong>Z3</strong> может вернуть <code>unsat_core</code> с конфликтующими ограничениями, а <code>ASTContractMutator</code> проверяет, что сам контракт убивает мутантов, а не пропускает тавтологии.
         </p>
         <div class="font-mono-tech text-[11px] text-[#34D399] bg-[#04070D]/90 rounded-lg p-2.5 border border-[#34D399]/25">
           Z3_VERIFY → static.py OK · Z3 unsat_core · AST MKS Gate
@@ -499,22 +520,22 @@ Interactive browser showcase (not live Z3).</pre>
           Docker Sandbox, Calibrated Gate &amp; RLVR
         </h2>
         <p class="text-[14px] leading-relaxed text-[#94A3B8] mb-3">
-          Контейнер без сети с жёсткими <code>rlimit</code> валидирует тесты, <code>experiments/gate.py</code> проверяет калиброванный <code>judge_score</code> (out-of-sample Platt CV), а подтверждённые трассы экспортируются в <strong>DPO/GRPO RLVR</strong>.
+          При включённой сетевой изоляции контейнер запускает проверки с заданными лимитами ресурсов, <code>experiments/gate.py</code> проверяет калиброванный <code>judge_score</code> (out-of-sample Platt CV), а подтверждённые трассы экспортируются в <strong>DPO/GRPO RLVR</strong>.
         </p>
         <div class="font-mono-tech text-[11px] text-[#34D399] bg-[#04070D]/90 rounded-lg p-2.5 border border-[#34D399]/25">
-          AUTONOMY → Docker PASS · Calibrated gate.py · RLVR Export
+          AUTONOMY → Docker tests · Gate verdict · RLVR Export
         </div>
       </div>
     </section>
   </main>
 
   <nav class="bottom-dock flex items-center gap-1.5 px-2.5 py-2 overflow-x-auto max-w-[96vw]" aria-label="Навигация по кластерам мозга">
-    <a class="ctrl-btn active" data-goto-step="0" href="#step-0">00. ОБЗОР</a>
-    <a class="ctrl-btn" data-goto-step="1" href="#step-1">N-01. СТВОЛ</a>
-    <a class="ctrl-btn" data-goto-step="2" href="#step-2">N-02. ВИСОК</a>
-    <a class="ctrl-btn" data-goto-step="3" href="#step-3">N-03. ЛОБ</a>
-    <a class="ctrl-btn" data-goto-step="4" href="#step-4">N-04. Z3 GATE</a>
-    <a class="ctrl-btn" data-goto-step="5" href="#step-5">N-05. МОТОР M1</a>
+    <a class="ctrl-btn active" data-goto-step="0" aria-current="location" href="#step-0">00. ОБЗОР</a>
+    <a class="ctrl-btn" data-goto-step="1" href="#step-1">01. МАРШРУТ</a>
+    <a class="ctrl-btn" data-goto-step="2" href="#step-2">02. ПАМЯТЬ</a>
+    <a class="ctrl-btn" data-goto-step="3" href="#step-3">03. ГЕНЕРАЦИЯ</a>
+    <a class="ctrl-btn" data-goto-step="4" href="#step-4">04. ПРОВЕРКА</a>
+    <a class="ctrl-btn" data-goto-step="5" href="#step-5">05. ТЕСТЫ</a>
     <span class="text-[#334155] px-1" aria-hidden="true">|</span>
     <button class="ctrl-btn" id="btnZoomOut" aria-label="Отдалить камеру" title="Отдалить">−</button>
     <button class="ctrl-btn" id="btnZoomIn" aria-label="Приблизить камеру" title="Приблизить">+</button>
@@ -1231,7 +1252,11 @@ Interactive browser showcase (not live Z3).</pre>
       neuronUniforms.uWaveOrigin.value.copy(hub.pos);
       corticalWaveProgress = 0;
       DOM.locusCards.forEach((c, idx) => c.classList.toggle('is-active', idx === stepIdx));
-      DOM.stepButtons.forEach((b, idx) => b.classList.toggle('active', idx === stepIdx));
+      DOM.stepButtons.forEach((b, idx) => {
+        b.classList.toggle('active', idx === stepIdx);
+        if (idx === stepIdx) b.setAttribute('aria-current', 'location');
+        else b.removeAttribute('aria-current');
+      });
     }
 
     function updateCameraFromScroll() {
@@ -1404,6 +1429,7 @@ Interactive browser showcase (not live Z3).</pre>
     DOM.btnToggleStory.addEventListener('click', () => {
       isFullscreenBrain = !isFullscreenBrain;
       DOM.storyColumn.classList.toggle('is-hidden', isFullscreenBrain);
+      DOM.storyColumn.inert = isFullscreenBrain;
       setToggle(DOM.btnToggleStory, isFullscreenBrain ? 'ПОКАЗАТЬ ТЕКСТ' : 'ПОЛНЫЙ ЭКРАН', isFullscreenBrain);
       updateCameraFromScroll();
     });

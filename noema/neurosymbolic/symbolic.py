@@ -341,9 +341,8 @@ class SymbolicEngine:
         self._solver_pool: asyncio.Queue[Any] = asyncio.Queue(maxsize=10)
         self._initialized = False
         self._degraded = False
-        self._feedback: ContextVar[CEGISFeedback] = ContextVar(
-            "symbolic_feedback",
-            default=CEGISFeedback(verdict="UNKNOWN", reason="no verification run yet"),
+        self._feedback: ContextVar[CEGISFeedback | None] = ContextVar(
+            "symbolic_feedback", default=None
         )
 
         logger.info(
@@ -359,7 +358,9 @@ class SymbolicEngine:
         Populated by :meth:`verify_solution`; lets the refine loop feed structured
         counterexamples back to the neural interface without a second solver pass.
         """
-        return self._feedback.get()
+        return self._feedback.get() or CEGISFeedback(
+            verdict="UNKNOWN", reason="no verification run yet"
+        )
 
     async def initialize(self) -> None:
         if self._initialized:

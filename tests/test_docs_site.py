@@ -143,3 +143,15 @@ def test_hidden_tab_stops_rendering() -> None:
     assert "visibilitychange" in html
     assert "if (document.hidden || glLost) return;" in html
     assert "cancelAnimationFrame(rafId)" in html
+
+
+def test_product_links_and_walkthrough_are_independent_of_webgl() -> None:
+    html = _page("index.html")
+    demo = _page("pipeline-demo.js")
+    assert 'href="#storyColumn"' in html
+    assert 'id="btnStartWalkthrough"' in html
+    assert "getElementById('btnStartWalkthrough')" in demo
+    assert "runLocalDemoSimulation();" in demo
+    assert 'aria-current="location"' in html
+    assert "Z3 подтверждает только закодированные ограничения" in html
+    assert "https://github.com/ssrjkk/noema/actions" in html

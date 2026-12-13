@@ -2,10 +2,20 @@
 (() => {
   const inspectorToggle = document.getElementById('btnToggleInspector');
   const inspectorDock = document.getElementById('inspectorDock');
-  inspectorToggle.addEventListener('click', () => {
-    const open = inspectorDock.classList.toggle('mobile-open');
+  function setInspector(open) {
+    inspectorDock.classList.toggle('mobile-open', open);
     inspectorToggle.classList.toggle('active', open);
     inspectorToggle.setAttribute('aria-expanded', String(open));
+  }
+  inspectorToggle.addEventListener('click', () => {
+    setInspector(!inspectorDock.classList.contains('mobile-open'));
+  });
+  inspectorDock.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && inspectorDock.classList.contains('mobile-open')) {
+      setInspector(false);
+      const target = inspectorToggle.offsetParent ? inspectorToggle : document.getElementById('btnStartWalkthrough');
+      target.focus();
+    }
   });
 
   const LIVE_DOM = {
@@ -65,6 +75,11 @@
     LIVE_DOM.status.className = 'text-[#94A3B8]';
   }
 
+  document.getElementById('btnStartWalkthrough').addEventListener('click', () => {
+    setInspector(true);
+    LIVE_DOM.btnRun.focus({ preventScroll: true });
+    runLocalDemoSimulation();
+  });
   LIVE_DOM.btnRun.addEventListener('click', runLocalDemoSimulation);
   LIVE_DOM.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runLocalDemoSimulation(); });
 })();
