@@ -1496,7 +1496,7 @@ Interactive browser showcase (not live Z3).</pre>
       camLookAtCurrent.lerp(camLookAtGoal, lerpAlpha);
       camera.lookAt(camLookAtCurrent);
 
-      if (isFullscreenBrain && autoOrbit && !prefersReducedMotion) {
+      if (isFullscreenBrain && autoOrbit) {
         brainRoot.rotation.y = Math.sin(nowTs * 0.00035) * 0.28 - 0.15;
         brainRoot.rotation.x = Math.cos(nowTs * 0.00028) * 0.06 + 0.06;
       } else {
@@ -1541,7 +1541,7 @@ Interactive browser showcase (not live Z3).</pre>
         container.dataset.renderMode = 'webgl';
         DOM.btnToggleStory.disabled = false;
       }
-      if ((isFullscreenBrain && autoOrbit && !prefersReducedMotion) || nowTs < renderUntil) {
+      if ((isFullscreenBrain && autoOrbit) || nowTs < renderUntil) {
         queueBrainFrame();
       } else {
         DOM.hudFpsReadout.textContent = 'ПАУЗА';
