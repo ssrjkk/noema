@@ -206,3 +206,13 @@ def test_reading_scroll_holds_the_webgl_frame_until_scroll_settles() -> None:
     assert "if (!rafId && !readingScroll && !glLost && !document.hidden)" in html
     assert "toggleAttribute('data-brain-view'" in html
     assert "backdrop-filter:" not in html
+
+
+def test_brain_stays_visibly_animated_without_scroll_draws() -> None:
+    html = _page("index.html")
+    assert "@media (prefers-reduced-motion: no-preference)" in html
+    assert "animation: connectome-drift" in html
+    assert "@keyframes connectome-drift" in html
+    assert "function scheduleBrainPulse()" in html
+    assert "cancelBrainPulse();" in html
+    assert "if (readingScroll) return;" in html

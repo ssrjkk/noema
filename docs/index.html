@@ -61,6 +61,7 @@
       width: 100vw;
       height: 100vh;
       z-index: 1;
+      overflow: hidden;
       touch-action: none;
       background: radial-gradient(circle at 62% 48%, #0B1324 0%, #050811 52%, #020306 100%);
     }
@@ -74,6 +75,20 @@
     body[data-brain-view] #btnToggleRotate { display: inline-flex; }
     #webglViewport #brainFallback { z-index: 0; cursor: default; }
     #webglViewport canvas:not(#brainFallback) { z-index: 1; }
+    /* Tilt the already-composited brain texture without another WebGL draw.
+       This layer keeps moving even when scrolling temporarily holds the GL frame. */
+    @media (prefers-reduced-motion: no-preference) {
+      body:not([data-brain-view]) #webglViewport[data-render-mode="webgl"] canvas:not(#brainFallback) {
+        transform-origin: 56% 48%;
+        backface-visibility: hidden;
+        will-change: transform;
+        animation: connectome-drift 7.5s ease-in-out infinite;
+      }
+    }
+    @keyframes connectome-drift {
+      0%, 100% { transform: perspective(1450px) scale(1.025) rotateY(-0.65deg) translate3d(-2px, 0, 0); }
+      50%      { transform: perspective(1450px) scale(1.045) rotateY(0.65deg) translate3d(3px, -3px, 0); }
+    }
     #webglViewport canvas[hidden], #brainFallback[hidden], #brainUnavailableNotice[hidden] { display: none; }
     #brainUnavailableNotice {
       position: absolute; z-index: 2; left: 50%; bottom: 12%; transform: translateX(-50%);
@@ -813,6 +828,7 @@ Interactive browser showcase (not live Z3).</pre>
     renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault(); // без этого браузер не пытается восстановить контекст
       glLost = true;
+      cancelBrainPulse();
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
       glLostUi(true);
@@ -1424,8 +1440,10 @@ Interactive browser showcase (not live Z3).</pre>
     }
 
     const SCROLL_SETTLE_MS = 160;
-    const READING_FRAME_INTERVAL = 32;
+    const READING_FRAME_INTERVAL = 48;
+    const IDLE_PULSE_MS = 110;
     let readingScroll = false, scrollSettleId = 0, renderUntil = 0;
+    let pulseId = 0;
     let viewportNeedsSync = false;
     let lastDraw = -Infinity;
     let lastTs = performance.now(), fpsAcc = 0, fpsCount = 0;
@@ -1435,7 +1453,19 @@ Interactive browser showcase (not live Z3).</pre>
         rafId = requestAnimationFrame(animate);
       }
     }
+    function cancelBrainPulse() {
+      if (pulseId) clearTimeout(pulseId);
+      pulseId = 0;
+    }
+    function scheduleBrainPulse() {
+      if (pulseId || readingScroll || glLost || document.hidden || prefersReducedMotion) return;
+      pulseId = setTimeout(() => {
+        pulseId = 0;
+        queueBrainFrame();
+      }, IDLE_PULSE_MS);
+    }
     function wakeBrain(duration = 800) {
+      cancelBrainPulse();
       const now = performance.now();
       if (!rafId) {
         lastTs = now;
@@ -1450,9 +1480,10 @@ Interactive browser showcase (not live Z3).</pre>
       updateScrollProgress();
       if (!readingScroll) {
         readingScroll = true;
+        cancelBrainPulse();
         if (rafId) cancelAnimationFrame(rafId);
         rafId = 0;
-        DOM.hudFpsReadout.textContent = 'ПАУЗА';
+        DOM.hudFpsReadout.textContent = 'ЭКО';
       }
       clearTimeout(scrollSettleId);
       scrollSettleId = setTimeout(() => {
@@ -1476,7 +1507,8 @@ Interactive browser showcase (not live Z3).</pre>
       const elapsedMs = Math.max(0, nowTs - lastTs);
       const dt = Math.min(0.05, elapsedMs * 0.001);
       lastTs = nowTs;
-      if (isFullscreenBrain && elapsedMs > 0) adaptRenderScale(elapsedMs, nowTs);
+      // Deliberately spaced reading pulses are not dropped display frames.
+      if (isFullscreenBrain && autoOrbit && elapsedMs > 0) adaptRenderScale(elapsedMs, nowTs);
       fpsAcc += elapsedMs * 0.001; fpsCount++;
       if (fpsAcc >= 0.4) {
         DOM.hudFpsReadout.textContent = `${Math.round(fpsCount / fpsAcc)} FPS`;
@@ -1544,7 +1576,8 @@ Interactive browser showcase (not live Z3).</pre>
       if ((isFullscreenBrain && autoOrbit) || nowTs < renderUntil) {
         queueBrainFrame();
       } else {
-        DOM.hudFpsReadout.textContent = 'ПАУЗА';
+        DOM.hudFpsReadout.textContent = prefersReducedMotion ? 'СТАТИЧНО' : 'ЭКО';
+        scheduleBrainPulse();
       }
     }
 
@@ -1671,6 +1704,7 @@ Interactive browser showcase (not live Z3).</pre>
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        cancelBrainPulse();
         if (rafId) cancelAnimationFrame(rafId);
         rafId = 0;
         return;
