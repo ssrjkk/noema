@@ -196,23 +196,3 @@ def test_render_budget_does_not_reduce_neuron_count() -> None:
     assert 'document.body.toggleAttribute("data-brain-view"' in html or (
         "document.body.toggleAttribute('data-brain-view'" in html
     )
-
-
-def test_reading_scroll_holds_the_webgl_frame_until_scroll_settles() -> None:
-    html = _page("index.html")
-    assert "function readingScrollChanged()" in html
-    assert "if (readingScroll) return;" in html
-    assert "scrollSettleId = setTimeout(" in html
-    assert "if (!rafId && !readingScroll && !glLost && !document.hidden)" in html
-    assert "toggleAttribute('data-brain-view'" in html
-    assert "backdrop-filter:" not in html
-
-
-def test_brain_stays_visibly_animated_without_scroll_draws() -> None:
-    html = _page("index.html")
-    assert "@media (prefers-reduced-motion: no-preference)" in html
-    assert "animation: connectome-drift" in html
-    assert "@keyframes connectome-drift" in html
-    assert "function scheduleBrainPulse()" in html
-    assert "cancelBrainPulse();" in html
-    assert "if (readingScroll) return;" in html

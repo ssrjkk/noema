@@ -61,7 +61,6 @@
       width: 100vw;
       height: 100vh;
       z-index: 1;
-      overflow: hidden;
       touch-action: none;
       background: radial-gradient(circle at 62% 48%, #0B1324 0%, #050811 52%, #020306 100%);
     }
@@ -71,24 +70,8 @@
     body[data-brain-view] #webglViewport { touch-action: none; }
     body[data-brain-view] #inspectorDock,
     body[data-brain-view] #btnToggleInspector { display: none !important; }
-    #btnToggleRotate { display: none; }
-    body[data-brain-view] #btnToggleRotate { display: inline-flex; }
     #webglViewport #brainFallback { z-index: 0; cursor: default; }
     #webglViewport canvas:not(#brainFallback) { z-index: 1; }
-    /* Tilt the already-composited brain texture without another WebGL draw.
-       This layer keeps moving even when scrolling temporarily holds the GL frame. */
-    @media (prefers-reduced-motion: no-preference) {
-      body:not([data-brain-view]) #webglViewport[data-render-mode="webgl"] canvas:not(#brainFallback) {
-        transform-origin: 56% 48%;
-        backface-visibility: hidden;
-        will-change: transform;
-        animation: connectome-drift 7.5s ease-in-out infinite;
-      }
-    }
-    @keyframes connectome-drift {
-      0%, 100% { transform: perspective(1450px) scale(1.025) rotateY(-0.65deg) translate3d(-2px, 0, 0); }
-      50%      { transform: perspective(1450px) scale(1.045) rotateY(0.65deg) translate3d(3px, -3px, 0); }
-    }
     #webglViewport canvas[hidden], #brainFallback[hidden], #brainUnavailableNotice[hidden] { display: none; }
     #brainUnavailableNotice {
       position: absolute; z-index: 2; left: 50%; bottom: 12%; transform: translateX(-50%);
@@ -110,7 +93,8 @@
       top: 0; left: 0; right: 0;
       height: 48px;
       z-index: 30;
-      background: rgba(4, 7, 13, 0.92);
+      background: rgba(4, 7, 13, 0.78);
+      backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border-subtle);
     }
 
@@ -125,11 +109,10 @@
 
     .scroll-progress-fill {
       height: 100%;
-      width: 100%;
-      transform: scaleX(0);
-      transform-origin: left;
+      width: 0%;
       background: linear-gradient(90deg, #38BDF8 0%, #818CF8 55%, #34D399 100%);
       box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+      transition: width 0.12s ease-out;
     }
 
     .story-column {
@@ -157,6 +140,7 @@
     .locus-card {
       pointer-events: auto;
       background: var(--bg-panel);
+      backdrop-filter: blur(20px);
       border: 1px solid var(--border-subtle);
       border-radius: 14px;
       padding: 24px 26px;
@@ -176,7 +160,8 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       z-index: 25;
-      background: rgba(7, 11, 19, 0.94);
+      background: rgba(7, 11, 19, 0.78);
+      backdrop-filter: blur(20px);
       border: 1px solid var(--border-subtle);
       border-radius: 14px;
       pointer-events: auto;
@@ -189,7 +174,8 @@
       bottom: 16px; left: 50%;
       transform: translateX(-50%);
       z-index: 30;
-      background: rgba(6, 10, 18, 0.94);
+      background: rgba(6, 10, 18, 0.84);
+      backdrop-filter: blur(20px);
       border: 1px solid var(--border-subtle);
       border-radius: 12px;
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
@@ -250,10 +236,11 @@
       .locus-card {
         padding: 20px;
         background: rgba(4,7,13,.94);
+        backdrop-filter: blur(8px);
       }
       .top-hud { gap: 8px; }
       .top-hud .hud-brand { font-size: 12px; letter-spacing: .08em; }
-      .top-hud .hud-brand-detail, #btnCameraSync { display: none; }
+      .top-hud .hud-brand-detail, #btnCameraSync, #btnToggleRotate { display: none; }
       .top-hud .ctrl-btn, .bottom-dock .ctrl-btn { min-height: 36px; display: inline-flex; align-items: center; }
       .inspector-dock { right: 16px; }
       .bottom-dock { bottom: max(10px, env(safe-area-inset-bottom)); }
@@ -327,7 +314,7 @@
         <button class="ctrl-btn py-0.5 px-2 text-[9.5px]" data-palette="calcium">03. CALCIUM</button>
       </div>
 
-      <button id="btnToggleRotate" class="ctrl-btn py-0.5 px-2 text-[9.5px]" aria-pressed="false" data-desc="авто-вращение коннекта">ОРБИТА</button>
+      <button id="btnToggleRotate" class="ctrl-btn py-0.5 px-2 text-[9.5px] active" aria-pressed="true" data-desc="авто-вращение коннекта">ОРБИТА</button>
       <button id="btnToggleInspector" class="ctrl-btn py-0.5 px-2 text-[9.5px] xl:hidden" aria-expanded="false" aria-controls="inspectorDock">Z3 &amp; Vm</button>
       <button id="btnToggleStory" disabled class="ctrl-btn py-0.5 px-2 text-[9.5px]" aria-pressed="false" data-desc="режим просмотра 3D-модели">СМОТРЕТЬ МОЗГ</button>
       <span id="hudScaleReadout" class="hidden sm:inline text-[#38BDF8] w-14 text-right">1.00×</span>
@@ -748,7 +735,7 @@ Interactive browser showcase (not live Z3).</pre>
     let nextScaleChange = 0;
     function applyRenderScale() {
       renderer.setPixelRatio(renderScale);
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      renderer.setSize(window.innerWidth, window.innerHeight);
       if (pointScaleUniform) pointScaleUniform.value = renderScale;
       container.dataset.renderScale = renderScale.toFixed(2);
     }
@@ -828,7 +815,6 @@ Interactive browser showcase (not live Z3).</pre>
     renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault(); // без этого браузер не пытается восстановить контекст
       glLost = true;
-      cancelBrainPulse();
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
       glLostUi(true);
@@ -844,7 +830,7 @@ Interactive browser showcase (not live Z3).</pre>
       lastTs = performance.now();
       fpsAcc = 0;
       fpsCount = 0;
-      wakeBrain();
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(animate);
     }, false);
 
     const brainRoot = new THREE.Group();
@@ -1232,7 +1218,7 @@ Interactive browser showcase (not live Z3).</pre>
     const camLookAtGoal = new THREE.Vector3(-3, 1.5, 0);
 
     let cameraControlMode = 'SCROLL_LOCKED';
-    let autoOrbit = false;
+    let autoOrbit = !prefersReducedMotion;
     let activeStepIndex = 0;
     let isFullscreenBrain = false;
     let manualRotY = -0.22;
@@ -1241,6 +1227,7 @@ Interactive browser showcase (not live Z3).</pre>
     let unsatPulseTimer = 0;
     let corticalWaveProgress = 0;
 
+    if (prefersReducedMotion) setToggle(DOM.btnToggleRotate, 'ОРБИТА', false);
 
     function getLeftOffsetShift() {
       return (isFullscreenBrain || window.innerWidth < 768) ? 0 : -4.2;
@@ -1316,21 +1303,10 @@ Interactive browser showcase (not live Z3).</pre>
       });
     }
 
-    let scrollSpan = 1;
-    function refreshScrollSpan() {
-      scrollSpan = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    }
-    function scrollRatio() {
-      return Math.max(0, Math.min(1, window.scrollY / scrollSpan));
-    }
-    function updateScrollProgress() {
-      DOM.scrollProgressFill.style.transform = `scaleX(${scrollRatio().toFixed(4)})`;
-    }
-
     function updateCameraFromScroll() {
-      refreshScrollSpan();
-      updateScrollProgress();
-      const ratio = scrollRatio();
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+      DOM.scrollProgressFill.style.width = `${(ratio * 100).toFixed(1)}%`;
       if (cameraControlMode !== 'SCROLL_LOCKED') return;
 
       const f = ratio * (NEURAL_HUBS.length - 1);
@@ -1364,7 +1340,6 @@ Interactive browser showcase (not live Z3).</pre>
       manualRotY = hub.rotY;
       activeStepIndex = stepIdx;
       syncStepUI(stepIdx);
-      wakeBrain();
     }
 
     let activePointer = null, prevPointerX = 0, prevPointerY = 0;
@@ -1386,7 +1361,6 @@ Interactive browser showcase (not live Z3).</pre>
         setToggle(DOM.btnToggleRotate, 'ОРБИТА', false);
         manualRotY += dx * 0.0065;
         manualRotX = Math.max(-0.85, Math.min(0.85, manualRotX + dy * 0.005));
-        wakeBrain();
       }
     });
     for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -1396,13 +1370,12 @@ Interactive browser showcase (not live Z3).</pre>
     }
 
     renderer.domElement.addEventListener('wheel', (e) => {
-      if (isFullscreenBrain && !e.ctrlKey && !e.metaKey) {
+      if (e.ctrlKey || e.metaKey || isFullscreenBrain || cameraControlMode === 'MANUAL_OVERRIDE') {
         e.preventDefault();
         setCameraMode('MANUAL_OVERRIDE');
         manualZoomDist = Math.max(14, Math.min(76, manualZoomDist + e.deltaY * 0.035));
         const dir = camTargetPos.clone().sub(camLookAtGoal).normalize();
         camTargetPos.copy(camLookAtGoal).addScaledVector(dir, manualZoomDist);
-        wakeBrain();
       }
     }, { passive: false });
 
@@ -1439,76 +1412,16 @@ Interactive browser showcase (not live Z3).</pre>
       DOM.vmReadout.style.color = isUnsat ? '#FDA4AF' : '#38BDF8';
     }
 
-    const SCROLL_SETTLE_MS = 160;
-    const READING_FRAME_INTERVAL = 48;
-    const IDLE_PULSE_MS = 110;
-    let readingScroll = false, scrollSettleId = 0, renderUntil = 0;
-    let pulseId = 0;
-    let viewportNeedsSync = false;
-    let lastDraw = -Infinity;
     let lastTs = performance.now(), fpsAcc = 0, fpsCount = 0;
-
-    function queueBrainFrame() {
-      if (!rafId && !readingScroll && !glLost && !document.hidden) {
-        rafId = requestAnimationFrame(animate);
-      }
-    }
-    function cancelBrainPulse() {
-      if (pulseId) clearTimeout(pulseId);
-      pulseId = 0;
-    }
-    function scheduleBrainPulse() {
-      if (pulseId || readingScroll || glLost || document.hidden || prefersReducedMotion) return;
-      pulseId = setTimeout(() => {
-        pulseId = 0;
-        queueBrainFrame();
-      }, IDLE_PULSE_MS);
-    }
-    function wakeBrain(duration = 800) {
-      cancelBrainPulse();
-      const now = performance.now();
-      if (!rafId) {
-        lastTs = now;
-        lastDraw = -Infinity;
-        fpsAcc = fpsCount = 0;
-      }
-      renderUntil = Math.max(renderUntil, now + duration);
-      queueBrainFrame();
-    }
-    function readingScrollChanged() {
-      if (isFullscreenBrain) return;
-      updateScrollProgress();
-      if (!readingScroll) {
-        readingScroll = true;
-        cancelBrainPulse();
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = 0;
-        DOM.hudFpsReadout.textContent = 'ЭКО';
-      }
-      clearTimeout(scrollSettleId);
-      scrollSettleId = setTimeout(() => {
-        readingScroll = false;
-        if (viewportNeedsSync) syncViewportSize();
-        updateCameraFromScroll();
-        wakeBrain();
-      }, SCROLL_SETTLE_MS);
-    }
     let lastScopeAt = -Infinity, lastScaleReadout = '', sparksDrawn = false;
     const tmpPt = new THREE.Vector3();
     function animate(nowTs) {
       rafId = 0;
       if (document.hidden || glLost) return;
-      if (readingScroll) return;
-      if (!isFullscreenBrain && nowTs - lastDraw < READING_FRAME_INTERVAL) {
-        queueBrainFrame();
-        return;
-      }
-      lastDraw = nowTs;
       const elapsedMs = Math.max(0, nowTs - lastTs);
       const dt = Math.min(0.05, elapsedMs * 0.001);
       lastTs = nowTs;
-      // Deliberately spaced reading pulses are not dropped display frames.
-      if (isFullscreenBrain && autoOrbit && elapsedMs > 0) adaptRenderScale(elapsedMs, nowTs);
+      adaptRenderScale(elapsedMs, nowTs);
       fpsAcc += elapsedMs * 0.001; fpsCount++;
       if (fpsAcc >= 0.4) {
         DOM.hudFpsReadout.textContent = `${Math.round(fpsCount / fpsAcc)} FPS`;
@@ -1528,7 +1441,7 @@ Interactive browser showcase (not live Z3).</pre>
       camLookAtCurrent.lerp(camLookAtGoal, lerpAlpha);
       camera.lookAt(camLookAtCurrent);
 
-      if (isFullscreenBrain && autoOrbit) {
+      if (autoOrbit && cameraControlMode === 'SCROLL_LOCKED' && activeStepIndex === 0) {
         brainRoot.rotation.y = Math.sin(nowTs * 0.00035) * 0.28 - 0.15;
         brainRoot.rotation.x = Math.cos(nowTs * 0.00028) * 0.06 + 0.06;
       } else {
@@ -1573,12 +1486,7 @@ Interactive browser showcase (not live Z3).</pre>
         container.dataset.renderMode = 'webgl';
         DOM.btnToggleStory.disabled = false;
       }
-      if ((isFullscreenBrain && autoOrbit) || nowTs < renderUntil) {
-        queueBrainFrame();
-      } else {
-        DOM.hudFpsReadout.textContent = prefersReducedMotion ? 'СТАТИЧНО' : 'ЭКО';
-        scheduleBrainPulse();
-      }
+      rafId = requestAnimationFrame(animate);
     }
 
     DOM.paletteButtons.forEach(btn => {
@@ -1586,18 +1494,11 @@ Interactive browser showcase (not live Z3).</pre>
         activePaletteKey = btn.dataset.palette;
         DOM.paletteButtons.forEach(b => b.classList.toggle('active', b === btn));
         applyPaletteColors(activePaletteKey);
-        wakeBrain();
       });
     });
 
     DOM.btnToggleStory.addEventListener('click', () => {
       isFullscreenBrain = !isFullscreenBrain;
-      clearTimeout(scrollSettleId);
-      readingScroll = false;
-      if (viewportNeedsSync) syncViewportSize();
-      autoOrbit = false;
-      slowFrames = fastFrames = 0;
-      setToggle(DOM.btnToggleRotate, 'ОРБИТА', autoOrbit);
       DOM.storyColumn.classList.toggle('is-hidden', isFullscreenBrain);
       DOM.storyColumn.inert = isFullscreenBrain;
       document.body.toggleAttribute('data-brain-view', isFullscreenBrain);
@@ -1613,23 +1514,16 @@ Interactive browser showcase (not live Z3).</pre>
       }
       setToggle(DOM.btnToggleStory, isFullscreenBrain ? 'ПОКАЗАТЬ ТЕКСТ' : 'СМОТРЕТЬ МОЗГ', isFullscreenBrain);
       updateCameraFromScroll();
-      wakeBrain();
     });
 
-    DOM.btnCameraSync.addEventListener('click', () => {
-      setCameraMode('SCROLL_LOCKED');
-      updateCameraFromScroll();
-      wakeBrain();
-    });
+    DOM.btnCameraSync.addEventListener('click', () => { setCameraMode('SCROLL_LOCKED'); updateCameraFromScroll(); });
     DOM.btnToggleRotate.addEventListener('click', () => {
       autoOrbit = !autoOrbit;
       setToggle(DOM.btnToggleRotate, 'ОРБИТА', autoOrbit);
-      wakeBrain();
     });
     document.getElementById('btnTriggerCascade').addEventListener('click', () => {
       corticalWaveProgress = 0.0;
       sparkMeta.forEach((m, i) => { m.t = (i % 20) * 0.02; m.speed = 0.014; });
-      wakeBrain(2400);
       setTimeout(() => { sparkMeta.forEach(m => { m.speed = 0.0045 + rng() * 0.0045; }); }, 2200);
     });
 
@@ -1651,7 +1545,6 @@ Interactive browser showcase (not live Z3).</pre>
       const dir = camTargetPos.clone().sub(camLookAtGoal).normalize();
       manualZoomDist = Math.max(14, camTargetPos.distanceTo(camLookAtGoal) * 0.82);
       camTargetPos.copy(camLookAtGoal).addScaledVector(dir, manualZoomDist);
-      wakeBrain();
     });
 
     document.getElementById('btnZoomOut').addEventListener('click', () => {
@@ -1659,21 +1552,18 @@ Interactive browser showcase (not live Z3).</pre>
       const dir = camTargetPos.clone().sub(camLookAtGoal).normalize();
       manualZoomDist = Math.min(76, camTargetPos.distanceTo(camLookAtGoal) * 1.22);
       camTargetPos.copy(camLookAtGoal).addScaledVector(dir, manualZoomDist);
-      wakeBrain();
     });
 
     document.getElementById('btnResetView').addEventListener('click', () => {
       setCameraMode('SCROLL_LOCKED');
-      autoOrbit = false;
+      autoOrbit = !prefersReducedMotion;
       setToggle(DOM.btnToggleRotate, 'ОРБИТА', autoOrbit);
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       updateCameraFromScroll();
-      wakeBrain();
     });
 
     window.addEventListener('noema:demo-run', ({ detail: running }) => {
       sparkMeta.forEach(m => { m.speed = running ? 0.012 : 0.0045 + rng() * 0.0045; });
-      wakeBrain();
     });
     window.addEventListener('noema:demo-stage', ({ detail: ev }) => {
       if (typeof ev.cluster === 'number') { focusNeuronStep(ev.cluster); corticalWaveProgress = 0.0; }
@@ -1681,35 +1571,28 @@ Interactive browser showcase (not live Z3).</pre>
       // it with the separate illustrative SMT toggles.
     });
 
-    window.addEventListener('scroll', readingScrollChanged, { passive: true });
-    function syncViewportSize() {
-      viewportNeedsSync = false;
+    window.addEventListener('scroll', updateCameraFromScroll, { passive: true });
+    window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderScale = Math.min(renderScale, maxPixelRatio());
       slowFrames = fastFrames = 0;
       applyRenderScale();
-    }
-    window.addEventListener('resize', () => {
-      viewportNeedsSync = true;
-      if (!isFullscreenBrain) {
-        // Moving mobile browser bars resize the viewport during a scroll.
-        // Keep the previous pixels rather than clearing/reallocating the canvas.
-        readingScrollChanged();
-        return;
-      }
-      syncViewportSize();
-      wakeBrain();
+      updateCameraFromScroll();
     });
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        cancelBrainPulse();
         if (rafId) cancelAnimationFrame(rafId);
         rafId = 0;
         return;
       }
-      wakeBrain();
+      if (!glLost && !rafId) {
+        lastTs = performance.now();
+        fpsAcc = 0;
+        fpsCount = 0;
+        rafId = requestAnimationFrame(animate);
+      }
     });
 
     updateZ3SandboxUI();
@@ -1717,13 +1600,11 @@ Interactive browser showcase (not live Z3).</pre>
     if (renderer.getContext().isContextLost()) {
       glLost = true;
       glLostUi(true);
-    } else {
-      wakeBrain();
+    } else if (!document.hidden && !rafId) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(animate);
     }
-    window.addEventListener('load', () => {
-      updateCameraFromScroll();
-      wakeBrain();
-    }, { once: true });
+    window.addEventListener('load', updateCameraFromScroll, { once: true });
   })();
   </script>
 </body>
