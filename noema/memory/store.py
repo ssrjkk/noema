@@ -390,13 +390,23 @@ class MemoryStore:
         old = next((m for m in self.semantic if m.id == old_id), None)
         if old is None and strict:
             raise KeyError(f"Cannot supersede unknown semantic id: {old_id!r}")
+        if old is not None and (old.superseded_at is not None or old.valid_from > now):
+            raise ValueError("Cannot supersede an inactive fact")
+        new = SemanticMemory(
+            topic=topic,
+            fact=fact,
+            confidence=confidence,
+            source=source,
+            tags=tags or [],
+            valid_from=now,
+            supersedes=old_id if old is not None else "",
+        )
+        # Index first: an embedding failure cannot close the old fact.
+        self._semantic_index.add_document(new.id, f"{new.topic} {new.fact} {' '.join(new.tags)}")
+        self.semantic.append(new)
         if old is not None:
             old.superseded_at = now
-        new = self.learn_fact(
-            topic=topic, fact=fact, confidence=confidence, source=source, tags=tags
-        )
-        new.valid_from = now
-        new.supersedes = old_id if old is not None else ""
+        self._mark_dirty()
         return new
 
     def index_failure_fix(self, pattern: FailurePattern) -> None:
@@ -552,21 +562,40 @@ class MemoryStore:
         return mem
 
     def search_knowledge(self, query: str, limit: int = 10) -> list[SemanticMemory]:
-        results = self._semantic_index.search(query, top_k=limit)
-        mem_map = {mem.id: mem for mem in self.semantic}
+        if limit <= 0 or not query.strip():
+            return []
+        now = _validity_epoch()
+        mem_map = {
+            mem.id: mem
+            for mem in self.semantic
+            if mem.valid_from <= now and (mem.superseded_at is None or now < mem.superseded_at)
+        }
+        # Historical rows remain indexed; overfetch enough to skip them without
+        # reducing the requested number of active candidates.
+        results = self._semantic_index.search(
+            query, top_k=limit + len(self.semantic) - len(mem_map)
+        )
         matched = []
         for doc_id, _score in results:
-            if doc_id in mem_map:
+            if doc_id in mem_map and _score > 0 and len(matched) < limit:
                 mem = mem_map[doc_id]
                 mem.use_count += 1
                 mem.last_used = time.time()
                 matched.append(mem)
-        matched.sort(key=lambda m: m.confidence * m.use_count, reverse=True)
-        self._mark_dirty()
+        # Preserve relevance order instead of amplifying frequently retrieved facts.
+        if matched:
+            self._mark_dirty()
         return matched[:limit]
 
     def get_facts_by_topic(self, topic: str) -> list[SemanticMemory]:
-        return [m for m in self.semantic if m.topic.lower() == topic.lower()]
+        now = _validity_epoch()
+        return [
+            m
+            for m in self.semantic
+            if m.topic.casefold() == topic.casefold()
+            and m.valid_from <= now
+            and (m.superseded_at is None or now < m.superseded_at)
+        ]
 
     def store_procedure(
         self,

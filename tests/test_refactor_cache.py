@@ -245,3 +245,33 @@ async def test_redis_cache_hydration_respects_tenant_and_capacity():
     assert await reader.aget(first, "m") == "one"
     assert await reader.aget(second, "m") == "two"
     assert reader.stats()["size"] == 1
+
+
+def test_empty_embedding_is_zero_and_deterministic():
+    import numpy as np
+
+    embedder = DenseEmbedder()
+    result = embedder._fallback_embed(["", "hello", ""])
+    assert np.array_equal(result[0], np.zeros(embedder.dim))
+    assert np.array_equal(result[2], result[0])
+
+
+def test_hnsw_invalid_batch_does_not_change_index():
+    import numpy as np
+
+    index = HNSWIndex(dim=4)
+    with pytest.raises(ValueError, match="vector batch"):
+        index.add(["a", "b"], np.ones((1, 4)))
+    assert index.size == 0
+    index.add(["a"], np.ones((1, 4)))
+    assert index.search(np.ones(4), top_k=0) == []
+
+
+def test_hnsw_scores_match_cosine_for_normalized_vectors():
+    import numpy as np
+
+    index = HNSWIndex(dim=2)
+    index.add(["near", "opposite"], np.array([[1, 1], [-1, 0]], dtype=np.float32))
+    scores = dict(index.search(np.array([1, 0]), top_k=2))
+    assert scores["near"] == pytest.approx(2**-0.5, abs=1e-5)
+    assert scores["opposite"] == pytest.approx(-1, abs=1e-5)

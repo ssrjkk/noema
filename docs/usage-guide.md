@@ -653,3 +653,10 @@ Docker must be running for sandboxed execution. Without Docker, solutions run st
 - [Monitoring](monitoring-setup.md) — observability setup
 - [Performance Tuning](performance-tuning.md) — optimization guide
 - [Troubleshooting](troubleshooting.md) — common issues and fixes
+
+Current knowledge lookups exclude superseded and future-dated facts; historical
+records remain available through time-aware hybrid retrieval. A replacement and
+its lineage are saved together. Hybrid search supports Unicode tokens, does not
+assign reciprocal-rank credit to zero-evidence matches, and ranks repair records
+in their own candidate set. Dense search uses cosine similarity consistently
+across NumPy and FAISS backends.

@@ -837,3 +837,52 @@ def test_static_ast_gate_blocks_shell_helpers_bound_by_import() -> None:
         "def system(x: str) -> str:\n    return x\nprint(system('ok'))\n"
     )
     assert own_helper.ok, f"locally defined helper blocked: {own_helper.forbidden_calls}"
+
+
+def test_supersede_persists_complete_lineage_and_current_lookup(tmp_path):
+    directory = str(tmp_path / "memory")
+    store = MemoryStore(persist_dir=directory)
+    old = store.learn_fact("redis", "redis cache timeout 10")
+    new = store.supersede_fact(old.id, "redis", "redis cache timeout 30")
+    reopened = MemoryStore(persist_dir=directory, auto_save=False)
+    assert [row.id for row in reopened.get_facts_by_topic("redis")] == [new.id]
+    assert [row.id for row in reopened.search_knowledge("redis cache timeout")] == [new.id]
+    saved_new = next(row for row in reopened.semantic if row.id == new.id)
+    saved_old = next(row for row in reopened.semantic if row.id == old.id)
+    assert saved_new.supersedes == old.id
+    assert saved_new.valid_from == saved_old.superseded_at
+
+
+def test_failed_supersession_preserves_old_fact():
+    mem = HybridCognitiveMemory()
+    old = MemoryRecord("old", "current fact")
+    mem.add(old)
+    mem.add(MemoryRecord("duplicate", "another fact"))
+    with pytest.raises(ValueError, match="already exists"):
+        mem.supersede("old", MemoryRecord("duplicate", "replacement"))
+    assert old.superseded_at is None
+
+
+def test_hybrid_retrieval_filters_zero_evidence_and_future_records():
+    from noema.memory.hybrid_retriever import tokenize
+
+    assert tokenize("Память Redis") == ["память", "redis"]
+    now = datetime.now(UTC)
+    mem = HybridCognitiveMemory(embed_fn=lambda _: [0.0])
+    mem.add(MemoryRecord("match", "память", valid_from=now))
+    mem.add(MemoryRecord("irrelevant", "unrelated", valid_from=now))
+    mem.add(MemoryRecord("future", "память", valid_from=now + timedelta(days=1)))
+    hits = mem.retrieve("память", at_time=now, include_superseded=True)
+    assert [hit.record.record_id for hit in hits] == ["match"]
+    assert mem.retrieve(" ", at_time=now) == []
+
+
+def test_failure_lookup_ranks_only_failure_records():
+    mem = HybridCognitiveMemory(embed_fn=lambda _: [0.0])
+    for i in range(20):
+        mem.add(MemoryRecord(str(i), "ZeroDivisionError quota router"))
+    mem.index_failure_fix(
+        FailurePattern("fix", "ZeroDivisionError quota router", (), "patch", "contract")
+    )
+    hits = mem.lookup_similar_failures("ZeroDivisionError quota router", top_k=1)
+    assert [pattern.pattern_id for pattern, _ in hits] == ["fix"]

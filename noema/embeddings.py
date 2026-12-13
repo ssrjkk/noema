@@ -67,7 +67,7 @@ class DenseEmbedder:
         return cast("np.ndarray", self.embed([text])[0]).reshape(1, -1)
 
     def _fallback_embed(self, texts: list[str]) -> np.ndarray:
-        vectors = np.empty((len(texts), self._dim), dtype=np.float32)
+        vectors = np.zeros((len(texts), self._dim), dtype=np.float32)
         for i, text in enumerate(texts):
             text_lower = text.lower()
             if not text_lower:
@@ -131,7 +131,7 @@ class HNSWIndex:
         try:
             import faiss
 
-            self._faiss_index = faiss.IndexHNSWFlat(self._dim, 32)
+            self._faiss_index = faiss.IndexHNSWFlat(self._dim, 32, faiss.METRIC_INNER_PRODUCT)
             self._faiss_index.hnsw.efConstruction = 200
         except ImportError:
             log.debug("faiss_unavailable_fallback_to_numpy_search")
@@ -154,14 +154,18 @@ class HNSWIndex:
     def add(self, ids: list[str], vectors: np.ndarray) -> None:
         if len(ids) == 0:
             return
-        batch = vectors.astype(np.float32)
-        self._ids.extend(ids)
-        self._chunks.append(batch)
-        self._concatenated = False
+        batch = vectors.astype(np.float32, copy=True)
+        if batch.shape != (len(ids), self._dim):
+            raise ValueError("vector batch must match IDs and index dimension")
+        if not np.isfinite(batch).all():
+            raise ValueError("index vectors must be finite")
         if self._faiss_index is not None:
             norms = np.linalg.norm(batch, axis=1, keepdims=True)
             normalized = batch / np.maximum(norms, 1e-10)
             self._faiss_index.add(normalized)
+        self._ids.extend(ids)
+        self._chunks.append(batch)
+        self._concatenated = False
 
     def reset(self) -> None:
         self._ids = []
@@ -172,19 +176,23 @@ class HNSWIndex:
             self._faiss_index.reset()
 
     def search(self, query_vector: np.ndarray, top_k: int = 10) -> list[tuple[str, float]]:
-        if not self._ids:
+        if top_k <= 0 or not self._ids:
             return []
         q = query_vector.reshape(1, -1).astype(np.float32)
-        q = q / np.maximum(np.linalg.norm(q), 1e-10)
+        if q.shape[1] != self._dim or not np.isfinite(q).all():
+            raise ValueError("query vector must be finite and match index dimension")
+        norm = np.linalg.norm(q)
+        if norm <= 1e-10:
+            return [(doc_id, 0.0) for doc_id in self._ids[:top_k]]
+        q = q / norm
         k = min(top_k, len(self._ids))
 
         if self._faiss_index is not None and self._faiss_index.ntotal > 0:
             distances, indices = self._faiss_index.search(q, k)
             results = []
-            for d2, idx in zip(distances[0], indices[0], strict=False):
+            for score, idx in zip(distances[0], indices[0], strict=False):
                 if idx >= 0 and idx < len(self._ids):
-                    similarity = max(0.0, 1.0 - (d2 * d2) / 2.0)
-                    results.append((self._ids[idx], float(similarity)))
+                    results.append((self._ids[idx], float(np.clip(score, -1.0, 1.0))))
             return results
 
         vectors = self._materialize()

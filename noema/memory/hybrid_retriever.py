@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9_]+")
+_TOKEN_RE = re.compile(r"\w+")
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -40,7 +40,7 @@ def epoch_to_utc(seconds: float) -> datetime:
 
 def tokenize(text: str) -> list[str]:
     """Extract lowercase alphanumeric/identifier tokens."""
-    return [tok.lower() for tok in _TOKEN_RE.findall(text)]
+    return [tok.casefold() for tok in _TOKEN_RE.findall(text)]
 
 
 def default_hash_embedding(text: str, dim: int = 64) -> list[float]:
@@ -137,6 +137,8 @@ class HybridCognitiveMemory:
     ) -> None:
         self.embed_fn = embed_fn or default_hash_embedding
         self.reranker = reranker
+        if rrf_k < 1:
+            raise ValueError("rrf_k must be positive")
         self.rrf_k = rrf_k
         self._records: dict[str, MemoryRecord] = {}
         self._doc_tokens: dict[str, list[str]] = {}
@@ -180,12 +182,17 @@ class HybridCognitiveMemory:
         Raises KeyError if ``strict=True`` and ``old_record_id`` does not exist.
         """
         ts = at_time or datetime.now(UTC)
-        if old_record_id in self._records:
-            self._records[old_record_id].superseded_at = ts
-        elif strict:
+        old = self._records.get(old_record_id)
+        if old is None and strict:
             raise KeyError(f"Cannot supersede unknown record_id: {old_record_id!r}")
+        if old is not None and not old.is_valid_at(ts):
+            raise ValueError("Cannot supersede an inactive record")
+        # Validate and insert the replacement before closing the old interval.
+        # A duplicate ID or embedding failure must leave the old fact intact.
         new_record.valid_from = ts
         self.add(new_record)
+        if old is not None:
+            old.superseded_at = ts
 
     def _compute_bm25(
         self,
@@ -227,6 +234,8 @@ class HybridCognitiveMemory:
         at_time: datetime | None = None,
         min_retention: float = 0.0,
         include_superseded: bool = False,
+        *,
+        failure_only: bool = False,
     ) -> list[RetrievalHit]:
         """Hybrid BM25 + Dense + RRF retrieval with bi-temporal filtering and soft decay.
 
@@ -238,11 +247,15 @@ class HybridCognitiveMemory:
         """
         if top_k < 1:
             raise ValueError(f"top_k must be >= 1, got {top_k}")
+        if not query.strip():
+            return []
         now = at_time or datetime.now(UTC)
         valid_ids = [
             rid
             for rid, rec in self._records.items()
-            if (include_superseded or rec.is_valid_at(now))
+            if rec.valid_from <= now
+            and (include_superseded or rec.is_valid_at(now))
+            and (not failure_only or rid.startswith("fail::"))
             and rec.retention_weight(now) >= min_retention
         ]
         if not valid_ids:
@@ -256,8 +269,16 @@ class HybridCognitiveMemory:
             for rid in valid_ids
         }
 
-        bm25_ranked = sorted(valid_ids, key=lambda rid: bm25_scores[rid], reverse=True)
-        dense_ranked = sorted(valid_ids, key=lambda rid: dense_scores[rid], reverse=True)
+        bm25_ranked = sorted(
+            (rid for rid in valid_ids if bm25_scores[rid] > 0),
+            key=lambda rid: bm25_scores[rid],
+            reverse=True,
+        )
+        dense_ranked = sorted(
+            (rid for rid in valid_ids if dense_scores[rid] > 0),
+            key=lambda rid: dense_scores[rid],
+            reverse=True,
+        )
         bm25_rank_map = {rid: idx + 1 for idx, rid in enumerate(bm25_ranked)}
         dense_rank_map = {rid: idx + 1 for idx, rid in enumerate(dense_ranked)}
 
@@ -265,12 +286,15 @@ class HybridCognitiveMemory:
         for rid in valid_ids:
             rec = self._records[rid]
             retention = rec.retention_weight(now)
-            rrf = (1.0 / (self.rrf_k + bm25_rank_map[rid])) + (
-                1.0 / (self.rrf_k + dense_rank_map[rid])
-            )
-            rrf_scores[rid] = rrf * (0.75 + 0.25 * retention)
+            rrf = 0.0
+            if rid in bm25_rank_map:
+                rrf += 1.0 / (self.rrf_k + bm25_rank_map[rid])
+            if rid in dense_rank_map:
+                rrf += 1.0 / (self.rrf_k + dense_rank_map[rid])
+            if rrf > 0:
+                rrf_scores[rid] = rrf * (0.75 + 0.25 * retention)
 
-        shortlist = sorted(valid_ids, key=lambda rid: rrf_scores[rid], reverse=True)[
+        shortlist = sorted(rrf_scores, key=lambda rid: rrf_scores[rid], reverse=True)[
             : max(top_k * 3, 15)
         ]
 
@@ -321,8 +345,10 @@ class HybridCognitiveMemory:
         top_k: int = 3,
     ) -> list[tuple[FailurePattern, float]]:
         """Retrieve past verified patches matching an incoming incident or Z3 failure."""
-        query = f"FAILURE_FIX {error_signature} {' '.join(unsat_core)}"
-        hits = self.retrieve(query, top_k=top_k * 2)
+        if top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {top_k}")
+        query = f"{error_signature} {' '.join(unsat_core)}"
+        hits = self.retrieve(query, top_k=top_k, failure_only=True)
         matched: list[tuple[FailurePattern, float]] = []
         for hit in hits:
             pid = hit.record.metadata.get("pattern_id")
