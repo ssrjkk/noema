@@ -337,3 +337,14 @@ def test_register_kernel():
     mock_kernel.name = "test_kernel"
     engine.register_kernel(mock_kernel)
     assert "test_kernel" in engine.kernels
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_tests", [False, True])
+async def test_validate_solution_rejects_empty_artifact(run_tests):
+    engine = _make_engine_minimal()
+    solution = Solution(task_id="empty", title="empty", summary="")
+    result = await engine.validate_solution(solution, run_tests=run_tests)
+    assert result.all_valid is False
+    assert solution.metadata["sandbox_valid"] is False
+    assert solution.metadata["sandbox_files_valid"] == 0

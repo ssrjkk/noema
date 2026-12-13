@@ -238,7 +238,8 @@ either cap rejects the execution. Each plugin container has a unique name; on
 cancellation, timeout or output overflow Noema reaps the Docker CLI and requests
 explicit container removal. If the daemon cannot confirm removal, a warning is
 logged; operators still need daemon-level monitoring. The code-validation Docker
-environment is a separate execution path and is not covered by this limit yet.
+stages use the same bounded stream collection and named-container cleanup.
+An empty artifact is rejected by code validation, rather than reported as passed.
 
 ### Development deployment and request limits
 
@@ -265,10 +266,6 @@ A `checks_passed` result means these checks passed; it does not mean natural
 language goals or arbitrary program behavior were mathematically proven.
 Default generation stays available as a draft workflow. A missing verdict
 does not generate positive LinUCB training feedback.
-
-The code-validation Docker stages now use the same bounded stream collection
-and named-container cleanup as plugin execution. Cleanup is attempted on
-timeout, cancellation, or output overflow; daemon confirmation remains necessary.
 
 `GET /health` is a liveness check: DB is explicitly not checked. `GET /ready`
 returns HTTP 503 when worker admission, the local provider circuit, PostgreSQL

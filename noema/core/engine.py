@@ -1496,9 +1496,9 @@ class NoemaEngine:
             for cb in solution.code_blocks
         ]
         if not files:
-            return SandboxResult(all_valid=True, summary="No code to validate")
-
-        result = await self.sandbox.validate_files(files, run_tests=run_tests)
+            result = SandboxResult(all_valid=False, summary="No code to validate")
+        else:
+            result = await self.sandbox.validate_files(files, run_tests=run_tests)
 
         solution.metadata["sandbox_valid"] = result.all_valid
         solution.metadata["sandbox_summary"] = result.summary
