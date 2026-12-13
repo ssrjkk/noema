@@ -339,6 +339,11 @@ class NeurosymbolicSettings(BaseSettings):
     verification_timeout: float = Field(default=5.0, gt=0)
     evolution_enabled: bool = Field(default=True)
     fallback_to_cot: bool = Field(default=True)
+    strict_verification: bool = Field(
+        default=False,
+        description="Require complete encoded-contract checks and isolated Python tests; "
+        "reject drafts and CoT fallback",
+    )
 
     # Causal reasoning
     causal_enabled: bool = Field(default=True)

@@ -303,6 +303,7 @@ class SolutionResponse(BaseModel):
     security_notes: list[str]
     thought_steps: int
     duration_ms: float
+    verification: dict[str, Any] = Field(default_factory=dict)
 
 
 class SolutionDetailResponse(BaseModel):
@@ -549,6 +550,7 @@ async def think(request: TaskRequest, http_request: Request) -> SolutionResponse
             security_notes=solution.security_notes,
             thought_steps=len(thought.steps),
             duration_ms=thought.duration_ms,
+            verification=solution.metadata.get("verification", {"status": "unknown"}),
         )
 
 
@@ -678,6 +680,9 @@ async def think_stream(request: TaskRequest, http_request: Request) -> Streaming
                             "duration_ms": thought.duration_ms,
                             "steps": len(thought.steps),
                             "summary": solution.summary,
+                            "verification": solution.metadata.get(
+                                "verification", {"status": "unknown"}
+                            ),
                         }
                     )
             except CancelledTaskError:

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from noema import __version__
 from noema.api.diagnostics import _check_component, diagnostics
 
 
@@ -52,7 +53,7 @@ class TestCheckComponent:
 
         result = await _check_component("sandbox", boom)
         assert result["status"] == "error"
-        assert result["detail"] == "connection refused"
+        assert result["detail"] == "RuntimeError"
 
 
 def _fake_noema():
@@ -97,7 +98,7 @@ class TestDiagnosticsEndpoint:
 
         assert report["healthy"] is True
         assert report["uptime_s"] >= 10
-        assert report["version"] == "1.0.0"
+        assert report["version"] == __version__
         components = {c["component"]: c for c in report["checks"]}
         assert set(components) == {"llm", "database", "redis", "sandbox", "memory"}
         assert all(c["status"] == "ok" for c in components.values())

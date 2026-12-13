@@ -383,6 +383,19 @@ class NoemaEngine:
         if not self._initialized:
             await self.initialize()
 
+        strict = self._settings.neurosymbolic.strict_verification
+        if strict and (
+            self.neurosymbolic is None
+            or not self._settings.sandbox.verify_think
+            or not self.sandbox.config.enabled
+            or not self.sandbox.config.network_isolation
+            or not self.sandbox.config.static_check_enabled
+            or self.sandbox.config.allow_trusted_local_execution
+        ):
+            raise SandboxValidationError(
+                "Strict verification requires enabled Z3 and network-isolated Docker checks"
+            )
+
         # A crashed previous task must not leak its bandit selections into this
         # task's verification verdict.
         self.model_router.discard_pending_outcomes()
@@ -429,7 +442,7 @@ class NoemaEngine:
                         completed_result = result
                         break
                     elif result["stage"] == "failed":
-                        if self._settings.neurosymbolic.fallback_to_cot:
+                        if self._settings.neurosymbolic.fallback_to_cot and not strict:
                             log.warning("neurosymbolic_failed_fallback_to_cot", task_id=task.id)
                             break
                         raise MaxRefinementsExceededError(
@@ -454,8 +467,11 @@ class NoemaEngine:
                 raise
             except Exception as e:
                 log.error("neurosymbolic_think_error", error=str(e))
-                if not self._settings.neurosymbolic.fallback_to_cot:
+                if strict or not self._settings.neurosymbolic.fallback_to_cot:
                     raise
+
+        if strict:
+            raise SandboxValidationError("Strict verification does not permit draft fallback")
 
         past_episodes: list[EpisodicMemory] = []
         try:
@@ -730,12 +746,80 @@ class NoemaEngine:
         # path is unaffected by design.
         judge_passed = solution.metadata.get("judge_passed")
 
-        # Online bandit update from ground-truth verification: the sandbox
-        # static gate plus the judge verdict (the NS path is Z3-verified by
-        # construction and carries no judge verdict). Recorded before the
-        # enforce checks so a rejected solution still teaches the router.
-        sandbox_ok = bool(sandbox_verdict.get("passed", True))
-        self.model_router.record_outcome(verified_pass=sandbox_ok and judge_passed is not False)
+        # Distinguish evidence from absence of a failure. Static analysis and
+        # candidate-model checks do not prove arbitrary program behavior.
+        formal = solution.metadata.get("formal_contract", {"status": "not_run"})
+        formal_ok = (
+            formal.get("status") == "passed"
+            and formal.get("encoded_requirements", 0) + formal.get("encoded_constraints", 0) > 0
+            and formal.get("unformalized_requirements") == 0
+            and formal.get("unformalized_constraints") == 0
+        )
+        static_ok = bool(
+            sandbox_verdict.get("enabled")
+            and sandbox_verdict.get("files")
+            and sandbox_verdict.get("passed")
+            and self.sandbox.config.static_check_enabled
+        )
+        execution: dict[str, Any] = {"status": "not_run"}
+        strict = self._settings.neurosymbolic.strict_verification
+        if strict:
+            if not formal_ok or not static_ok or judge_passed is False:
+                raise SandboxValidationError(
+                    "Strict verification requires covered contracts and static checks"
+                )
+            if not solution.code_blocks or any(
+                cb.language.lower() not in ("python", "py") for cb in solution.code_blocks
+            ):
+                raise SandboxValidationError(
+                    "Strict execution currently supports Python artifacts only"
+                )
+            checked = await self.sandbox.validate_files(
+                [
+                    {"path": cb.filename, "language": "python", "content": cb.content}
+                    for cb in solution.code_blocks
+                ],
+                run_tests=True,
+            )
+            execution_ok = (
+                checked.all_valid
+                and checked.details.get("environment") == "docker"
+                and checked.tests_passed > 0
+                and checked.tests_failed == 0
+            )
+            execution = {
+                "status": "passed" if execution_ok else "failed",
+                "tests_passed": checked.tests_passed,
+                "tests_failed": checked.tests_failed,
+                "environment": checked.details.get("environment", "unknown"),
+            }
+            if not execution_ok:
+                self.model_router.record_outcome(verified_pass=False)
+                raise SandboxValidationError("Strict verification requires passing Docker tests")
+
+        checks_passed = formal_ok and static_ok and execution["status"] == "passed"
+        solution.metadata["verification"] = {
+            "status": "checks_passed" if checks_passed else "draft",
+            "formal": formal,
+            "static": (
+                "passed"
+                if static_ok
+                else ("failed" if sandbox_verdict.get("passed") is False else "not_run")
+            ),
+            "judge": (
+                "passed"
+                if judge_passed is True
+                else ("failed" if judge_passed is False else "not_run")
+            ),
+            "execution": execution,
+            "implementation_proven": False,
+        }
+        if checks_passed:
+            self.model_router.record_outcome(verified_pass=True)
+        elif sandbox_verdict.get("passed") is False or judge_passed is False:
+            self.model_router.record_outcome(verified_pass=False)
+        else:
+            self.model_router.discard_pending_outcomes()
 
         if (
             sandbox_verdict.get("enabled")
@@ -850,6 +934,8 @@ class NoemaEngine:
             title=f"NeuroSymbolic Solution: {task.title}",
             summary=ns_solution.get("summary", ns_solution.get("description", "")),
         )
+        if ns_result is not None and "formal_contract" in ns_result:
+            solution.metadata["formal_contract"] = dict(ns_result["formal_contract"])
         if "architecture" in ns_solution:
             arch = ns_solution["architecture"]
             if isinstance(arch, dict):

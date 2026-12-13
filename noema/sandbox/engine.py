@@ -240,6 +240,7 @@ class SandboxEngine:
             result.files.append(vr)
 
         env = await asyncio.to_thread(self._pick_env)
+        result.details["environment"] = env.id
         if self.config.lint_enabled:
             result = await env.lint(result, files)
 

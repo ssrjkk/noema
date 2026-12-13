@@ -13,6 +13,7 @@ from noema.api.auth import _PUBLIC_PATHS, APIKeyAuthMiddleware
 def _make_request(path: str = "/api/tasks", headers: dict | None = None) -> MagicMock:
     req = MagicMock()
     req.url.path = path
+    req.method = "GET"
     req.headers = MagicMock()
     req.headers.get = MagicMock(
         side_effect=lambda key, default="": (headers or {}).get(key, default)

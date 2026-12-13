@@ -8,12 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from noema.billing.quotas import QuotaExceededError, QuotaManager, TenantQuota
-from noema.config.settings import JudgeSettings, SandboxSettings
+from noema.config.settings import JudgeSettings, NeurosymbolicSettings, SandboxSettings
 from noema.context import get_tenant_id, reset_tenant_id, set_tenant_id
 from noema.core.engine import NoemaEngine
 from noema.core.types import (
     CodeBlock,
     JudgeError,
+    SandboxValidationError,
     Solution,
     Task,
     ThinkTimeoutError,
@@ -397,3 +398,29 @@ async def test_think_survives_raising_plugin_kernels():
     assert "non-dict" in failed["security"].output_summary
     good = {s.kernel: s for s in thought.steps}
     assert good["architecture"].confidence > 0.0
+
+
+async def test_unknown_verification_is_not_positive_router_feedback(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    engine = NoemaEngine(project_root=str(tmp_path))
+    record = MagicMock()
+    monkeypatch.setattr(engine.model_router, "record_outcome", record)
+    solution = _solution()
+    await engine._finalize_solution(
+        Task(title="draft"), solution, ThoughtProcess(task_id="t-1"), 0.0, _span()
+    )
+    assert solution.metadata["verification"]["status"] == "draft"
+    assert not solution.metadata["verification"]["implementation_proven"]
+    record.assert_not_called()
+
+
+async def test_strict_finalization_rejects_missing_contract(tmp_path):
+    engine = NoemaEngine(project_root=str(tmp_path))
+    engine._settings = engine._settings.model_copy(
+        update={"neurosymbolic": NeurosymbolicSettings(strict_verification=True)}
+    )
+    with pytest.raises(SandboxValidationError, match="covered contracts"):
+        await engine._finalize_solution(
+            Task(title="draft"), _solution(), ThoughtProcess(task_id="t-1"), 0.0, _span()
+        )

@@ -99,6 +99,7 @@ class ThinkEvent(TypedDict, total=False):
     static_passed: bool
     static_issues: list[str]
     static_verdict: dict[str, Any]
+    formal_contract: dict[str, Any]
     cegis_verdict: str
     cegis_unsat_core: list[str]
     cegis_counterexample: dict[str, str]
@@ -418,12 +419,23 @@ class NeuroSymbolicEngine:
                         "correlation_id": correlation_id,
                         "attempts": attempt + 1,
                         "static_verdict": static_verdict.as_dict(),
+                        "formal_contract": {
+                            "status": "passed",
+                            "encoded_requirements": len(task_graph.requirements),
+                            "encoded_constraints": len(task_graph.constraints),
+                            "unformalized_requirements": task_graph.metadata.get(
+                                "unformalized_requirements", 0
+                            ),
+                            "unformalized_constraints": task_graph.metadata.get(
+                                "unformalized_constraints", 0
+                            ),
+                            "scope": "candidate_bindings_only",
+                            "implementation_proven": False,
+                        },
                     }
                     if causal_analysis and self.causal is not None:
                         result["causal_analysis"] = causal_analysis
                         result["causal_metrics"] = dict(self.causal.get_metrics())
-
-                    yield result
 
                     await self._commit_trace(
                         correlation_id=correlation_id,
@@ -437,6 +449,7 @@ class NeuroSymbolicEngine:
                         final_violations=list(violations),
                     )
 
+                    yield result
                     logger.info(
                         "think_completed",
                         correlation_id=correlation_id,

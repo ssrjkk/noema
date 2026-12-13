@@ -253,3 +253,15 @@ Checkpoint files use versioned SHA-256 identities; legacy entries are accepted
 only if both embedded IDs match the requested identity. A missing pytest summary
 cannot imply a passed test. Numeric contracts use rational literals rather than
 binary64 coercion; provide decimal strings for precision beyond JSON floats.
+
+### Strict check profile
+
+Set `NOEMA_NS__ENABLED=true` and `NOEMA_NS__STRICT_VERIFICATION=true` to reject
+CoT fallback and require coverage of declared formal inputs, nonempty Python
+static checks and passing tests in Docker with network isolation enabled.
+Do not enable trusted local execution in this profile. A result carries
+`verification` evidence (formal model, static checks, judge, execution).
+A `checks_passed` result means these checks passed; it does not mean natural
+language goals or arbitrary program behavior were mathematically proven.
+Default generation stays available as a draft workflow. A missing verdict
+does not generate positive LinUCB training feedback.
