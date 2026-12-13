@@ -387,7 +387,6 @@ class TestRateLimitMiddleware:
             resp3 = await client.get("/hello", headers={"X-Forwarded-For": "10.0.0.1"})
             assert resp3.status_code == 429
 
-
     async def test_trusted_proxy_chain_ignores_client_supplied_prefix(self, app: FastAPI):
         _override_api_settings(
             rate_limit_enabled=True, rate_limit_rpm=1, trusted_proxies=["127.0.0.1"]
