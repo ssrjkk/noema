@@ -104,9 +104,10 @@ class CheckpointStore:
             if text is None:
                 return None
             data = json.loads(text)
-            if not isinstance(data, dict) or (
-                data.get("task_id"), data.get("tenant_id")
-            ) != (task_id, tenant_id):
+            if not isinstance(data, dict) or (data.get("task_id"), data.get("tenant_id")) != (
+                task_id,
+                tenant_id,
+            ):
                 log.warning("checkpoint_identity_mismatch")
                 return None
             return DAGCheckpoint(
@@ -133,9 +134,10 @@ class CheckpointStore:
             if old is not None:
                 try:
                     data = json.loads(old)
-                    if isinstance(data, dict) and (
-                        data.get("task_id"), data.get("tenant_id")
-                    ) == (task_id, tenant_id):
+                    if isinstance(data, dict) and (data.get("task_id"), data.get("tenant_id")) == (
+                        task_id,
+                        tenant_id,
+                    ):
                         await asyncio.to_thread(_unlink_if_exists, legacy)
                 except ValueError:
                     log.warning("legacy_checkpoint_invalid")

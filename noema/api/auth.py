@@ -78,9 +78,16 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 # Do not let a tenant credential reach another tenant's memory or
                 # global task/experiment/webhook state until engines are isolated.
                 shared_prefixes = (
-                    "/think", "/tasks", "/knowledge", "/experiments", "/webhooks", "/grid"
+                    "/think",
+                    "/tasks",
+                    "/knowledge",
+                    "/experiments",
+                    "/webhooks",
+                    "/grid",
                 )
-                if any(path == prefix or path.startswith(prefix + "/") for prefix in shared_prefixes):
+                if any(
+                    path == prefix or path.startswith(prefix + "/") for prefix in shared_prefixes
+                ):
                     return JSONResponse(
                         status_code=503,
                         content={
