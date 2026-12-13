@@ -1489,15 +1489,8 @@ Interactive browser showcase (not live Z3).</pre>
     });
     window.addEventListener('noema:demo-stage', ({ detail: ev }) => {
       if (typeof ev.cluster === 'number') { focusNeuronStep(ev.cluster); corticalWaveProgress = 0.0; }
-      if (ev.z3_status === 'UNSAT') {
-        smtState.div = false;
-        updateZ3SandboxUI();
-        if (ev.unsat_core) DOM.z3CounterexampleBox.textContent = `Demo CEGIS UNSAT:\n  ${ev.unsat_core}`;
-      } else if (ev.z3_status === 'SAT') {
-        smtState.div = true; smtState.lock = true; smtState.tau = true;
-        updateZ3SandboxUI();
-        if (ev.proof_note) DOM.z3CounterexampleBox.textContent = ev.proof_note;
-      }
+      // The independent walkthrough owns its displayed verdict. Do not overwrite
+      // it with the separate illustrative SMT toggles.
     });
 
     window.addEventListener('scroll', updateCameraFromScroll, { passive: true });

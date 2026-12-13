@@ -644,7 +644,7 @@ pip install -e ".[full]"
 export NOEMA_NS__ENABLED=true
 ```
 
-Without Z3, solutions skip formal verification (they still go through AST checks and sandbox).
+Without Z3, the draft workflow can still run static checks; Docker execution is a separate validation stage.
 
 ### Rate limit errors (429)
 

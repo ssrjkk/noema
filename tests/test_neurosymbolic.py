@@ -139,6 +139,24 @@ async def test_verify_solution_invalid():
 
 @pytest.mark.skipif(not has_z3, reason="z3 not installed")
 @pytest.mark.asyncio
+async def test_verify_solution_empty_candidate_requires_a_checked_value():
+    engine = SymbolicEngine()
+    await engine.initialize()
+    graph = await engine.parse_task({"requirements": [{"name": "x", "min": 0, "max": 10}]})
+    assert await engine.verify_solution({}, graph) == (False, ["no_solution_variable_matched"])
+
+
+@pytest.mark.skipif(not has_z3, reason="z3 not installed")
+@pytest.mark.asyncio
+async def test_verify_solution_without_formal_requirements_still_has_nothing_to_check():
+    engine = SymbolicEngine()
+    await engine.initialize()
+    graph = await engine.parse_task({"requirements": []})
+    assert await engine.verify_solution({}, graph) == (True, [])
+
+
+@pytest.mark.skipif(not has_z3, reason="z3 not installed")
+@pytest.mark.asyncio
 async def test_verify_solution_no_graph():
     engine = SymbolicEngine()
     await engine.initialize()

@@ -88,6 +88,20 @@
             "description": "Worker pool statistics."
           },
           "response": []
+        },
+        {
+          "name": "GET /metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/metrics",
+              "host": ["{{base_url}}"],
+              "path": ["metrics"]
+            },
+            "description": "Prometheus exposition — text/plain body; scrape it, do not parse it as JSON."
+          },
+          "response": []
         }
       ]
     },
@@ -180,6 +194,27 @@
               "path": ["tasks", "active"]
             },
             "description": "List all currently running task IDs."
+          },
+          "response": []
+        },
+        {
+          "name": "POST /tasks/enqueue",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Design a rate limiter\",\n  \"description\": \"Token bucket behind FastAPI, one bucket per tenant.\",\n  \"complexity\": \"moderate\",\n  \"tags\": [\n    \"python\",\n    \"fastapi\"\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/tasks/enqueue",
+              "host": ["{{base_url}}"],
+              "path": ["tasks", "enqueue"]
+            },
+            "description": "Push a think job onto the arq queue. Returns {job_id, status}; 503 when Redis is unreachable."
           },
           "response": []
         }
@@ -321,6 +356,20 @@
             "description": "Client-side verification of an inclusion proof (no server trust). Paste the proof from GET /admin/audit/proof/{task_id}."
           },
           "response": []
+        },
+        {
+          "name": "GET /admin/diagnostics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/admin/diagnostics",
+              "host": ["{{base_url}}"],
+              "path": ["admin", "diagnostics"]
+            },
+            "description": "Dependency and runtime snapshot. 503 with application/problem+json while the service starts."
+          },
+          "response": []
         }
       ]
     },
@@ -388,6 +437,28 @@
             "description": "List all registered webhooks (URLs masked)."
           },
           "response": []
+        },
+        {
+          "name": "POST /webhooks/incident",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Noema-Signature", "value": "sha256=<hex>" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"incident\",\n  \"payload\": {\n    \"service\": \"api\",\n    \"error\": \"5xx spike\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/webhooks/incident",
+              "host": ["{{base_url}}"],
+              "path": ["webhooks", "incident"]
+            },
+            "description": "Incident feed. X-Noema-Signature is sha256=<hmac_sha256(webhook_secret, raw body)>, checked before anything runs; with no api.webhook_secret configured every request gets 401 (fail-closed). Returns {status: queued, job_id} or the inline incident-to-PR result."
+          },
+          "response": []
         }
       ]
     },
@@ -419,6 +490,110 @@
               "path": ["agents"]
             },
             "description": "Registered sub-agents."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Experiments & Eval",
+      "item": [
+        {
+          "name": "POST /experiments",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"name\": \"reflexion-v2\"\n  },\n  \"providers\": [\n    {\n      \"provider\": \"fallback\",\n      \"models\": [\n        \"fallback\"\n      ]\n    }\n  ],\n  \"tasks\": [\n    {\n      \"title\": \"Real-time Chat App\"\n    }\n  ],\n  \"repetitions\": 2\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/experiments",
+              "host": ["{{base_url}}"],
+              "path": ["experiments"]
+            },
+            "description": "Run a benchmark matrix. Body is the experiment config (JSON or YAML, same shape as experiments/experiments.yaml): meta.name, non-empty providers[] with models[], non-empty tasks[] with title, repetitions. Optional ?run_id=<id> pins the run directory name."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /experiments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/experiments",
+              "host": ["{{base_url}}"],
+              "path": ["experiments"]
+            },
+            "description": "Experiments on the server artifacts root: [{experiment_id, n_runs, runs[]}]."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /experiments/{{experiment_id}}/runs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/experiments/{{experiment_id}}/runs",
+              "host": ["{{base_url}}"],
+              "path": ["experiments", "{{experiment_id}}", "runs"]
+            },
+            "description": "Runs of an experiment, each entry merged with its summary.json. 404 for an unknown id."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /experiments/{{experiment_id}}/runs/{{run_id}}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/experiments/{{experiment_id}}/runs/{{run_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["experiments", "{{experiment_id}}", "runs", "{{run_id}}"]
+            },
+            "description": "One persisted run: records from results.json plus summary.json."
+          },
+          "response": []
+        },
+        {
+          "name": "GET /eval/leaderboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/eval/leaderboard?top=20",
+              "host": ["{{base_url}}"],
+              "path": ["eval", "leaderboard"],
+              "query": [
+                { "key": "top", "value": "20" }
+              ]
+            },
+            "description": "Ranks provider/model pairs from persisted results/*/summary.json. {count, leaderboard[]}; top accepts 1-500 and defaults to 20."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Grid",
+      "item": [
+        {
+          "name": "GET /grid",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/grid",
+              "host": ["{{base_url}}"],
+              "path": ["grid"]
+            },
+            "description": "Fleet snapshot: {generated_at, nodes[], totals{}}. error=snapshot_unavailable when no worker heartbeat has been written yet."
           },
           "response": []
         }

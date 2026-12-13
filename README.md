@@ -44,6 +44,7 @@ Captured from the published site in a real browser (Chrome, 1440×900 and 390×8
 ```bash
 git clone https://github.com/ssrjkk/noema && cd noema
 pip install -e .
+export NOEMA_LLM__PROVIDER=fallback
 python scripts/demo.py        # 12 live demos — no API keys required
 ```
 
@@ -200,7 +201,7 @@ Core and experiments routes are also available under `/api/v1`. Admin, grid, web
 ```bash
 curl -X POST http://localhost:8000/think \
   -H "Content-Type: application/json" \
-  -d '{"title": "Event bus on RabbitMQ", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
+  -d '{"title": "Event bus on RabbitMQ", "description": "Fan-out events with acknowledgements", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
 ```
 
 ## Production Setup

@@ -38,6 +38,7 @@ Noema — это не очередной генератор кода. Это н�
 ```bash
 git clone https://github.com/ssrjkk/noema && cd noema
 pip install -e .
+export NOEMA_LLM__PROVIDER=fallback
 python scripts/demo.py        # 12 живых демо — API-ключи не нужны
 ```
 
@@ -194,7 +195,7 @@ Core- и experiments-маршруты доступны также под `/api/v
 ```bash
 curl -X POST http://localhost:8000/think \
   -H "Content-Type: application/json" \
-  -d '{"title": "Event bus on RabbitMQ", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
+  -d '{"title": "Event bus on RabbitMQ", "description": "Fan-out events with acknowledgements", "complexity": "complex", "tags": ["python", "rabbitmq"]}'
 ```
 
 ## Продакшен-настройка
