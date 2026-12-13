@@ -31,7 +31,7 @@ Run through this list before every production deploy of Noema.
 
 ## Observability
 
-- [ ] Metrics endpoint exposed (`/metrics`, or sidecar on `NOEMA_METRICS_PORT`, default 9090) and scraped by Prometheus.
+- [ ] Metrics endpoint exposed (`/metrics`, or sidecar on `NOEMA_OBS_METRICS_PORT`, default 9090) and scraped by Prometheus.
 - [ ] Prometheus alert rules loaded from `deploy/monitoring/prometheus-rules.yml`; AlertManager receivers configured.
 - [ ] Logs shipped to Loki/ELK; correlation `X-Request-ID` flows from request into structlog context.
 - [ ] Sentry DSN set (`NOEMA_OBS__SENTRY_DSN`) if error tracking is desired.

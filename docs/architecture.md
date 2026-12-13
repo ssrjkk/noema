@@ -6,7 +6,7 @@ Noema is structured around a core orchestration engine with pluggable modules, s
 
 ### NoemaEngine
 
-The central orchestrator at `noema/core/noema.py`. Manages the full lifecycle: initialization, task reasoning, solution assembly, feedback recording, and self-evolution. Delegates reasoning to Chain-of-Thought or NeuroSymbolic engine based on configuration.
+The central orchestrator at `noema/core/engine.py`. Manages the full lifecycle: initialization, task reasoning, solution assembly, feedback recording, and self-evolution. Delegates reasoning to Chain-of-Thought or NeuroSymbolic engine based on configuration.
 
 ### ChainOfThought
 

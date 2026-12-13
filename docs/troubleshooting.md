@@ -11,11 +11,12 @@ finish; in deployment, only route traffic once `GET /ready` returns `ready: true
 
 ## Requests get 429 Too Many Requests
 
-The per-key sliding-window rate limiter fired. Settings: `NOEMA_API__RATE_LIMIT_RPM`
-(default 60/min) and `NOEMA_API__RATE_LIMIT_BURST` (default 10). Headers
-`X-RateLimit-Remaining` tell you how close you are. If you run behind a proxy, set
-`NOEMA_API__TRUSTED_PROXIES`; otherwise forwarded headers are ignored and every client
-may be attributed to the proxy IP.
+The per-key sliding-window rate limiter fired. One setting controls it:
+`NOEMA_API_RATE_LIMIT_RPM` (default 60 requests per 60-second window, no burst term).
+The responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
+and `Retry-After`. If you run behind a proxy, set `NOEMA_API_TRUSTED_PROXIES`;
+otherwise forwarded headers are ignored and every client may be attributed to the
+proxy IP.
 
 ## Requests get 504 request_timeout
 
