@@ -114,7 +114,7 @@ async def test_multi_tenant_valid_key(call_next):
     settings.api.api_key_header = "X-API-Key"
 
     mw = APIKeyAuthMiddleware(MagicMock())
-    req = _make_request("/api/data", {"X-API-Key": "tenant-key-A"})
+    req = _make_request("/features", {"X-API-Key": "tenant-key-A"})
 
     with (
         patch("noema.api.auth.get_settings", return_value=settings),
@@ -179,7 +179,7 @@ async def test_multi_tenant_tenant_context_restored_on_error():
     failing_call_next = AsyncMock(side_effect=RuntimeError("boom"))
 
     mw = APIKeyAuthMiddleware(MagicMock())
-    req = _make_request("/api/data", {"X-API-Key": "tenant-key-A"})
+    req = _make_request("/features", {"X-API-Key": "tenant-key-A"})
 
     with (
         patch("noema.api.auth.get_settings", return_value=settings),
@@ -258,4 +258,20 @@ async def test_shared_engine_routes_fail_closed_for_tenant_keys(call_next, path)
     with patch("noema.api.auth.get_settings", return_value=settings):
         resp = await mw.dispatch(_make_request(path, {"X-API-Key": "tenant-key"}), call_next)
     assert resp.status_code == 503
+    call_next.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["/metrics", "/eval/leaderboard", "/workers/stats", "/new-route"])
+async def test_tenant_key_cannot_access_unreviewed_global_routes(call_next, path):
+    settings = MagicMock()
+    settings.api.api_key_header = "X-API-Key"
+    settings.api.api_key.get_secret_value.return_value = "master"
+    binding = MagicMock()
+    binding.key.get_secret_value.return_value = "tenant-key"
+    binding.tenant_id = "tenant-a"
+    settings.api.api_keys = [binding]
+    mw = APIKeyAuthMiddleware(MagicMock())
+    with patch("noema.api.auth.get_settings", return_value=settings):
+        resp = await mw.dispatch(_make_request(path, {"X-API-Key": "tenant-key"}), call_next)
+    assert resp.status_code == 403
     call_next.assert_not_awaited()

@@ -6,12 +6,12 @@
 
 
 
-**The engineering mind that verifies what it generates.**
+**Generate engineering solutions and inspect the evidence behind their checks.**
 
 Noema is not another code generator. It is a neurosymbolic system that proposes solutions with LLMs, verifies them against formal contracts with Z3, validates them in a sandboxed runtime, and maintains a fully auditable trail of every reasoning step — then fixes its own incidents end-to-end.
 
 > [!NOTE]
-> **Phase 1 — The Architect** is implemented. Phase 2 (autonomous self-healing) and Phase 3 (multi-node grid federation) are merged and under test — `docs/ROADMAP.md` has no open items. Pointing the incident → PR loop at a real repository is a configuration step: it needs `NOEMA_AUTONOMY__GITHUB_*` credentials.
+> Generation, symbolic checking, self-healing and federation are implemented at varying levels of maturity. Live incident-to-PR and multi-tenant operation require integration validation; see configuration and current CI before deployment.
 
 ---
 
@@ -88,14 +88,14 @@ Noema turns generation from a one-shot bet into an **engineering process with ch
                      │ replay      │ static+run    │ (episodic, domain)
 ```
 
-The neural side **proposes**, the symbolic side **adjudicates**, and every exchange is recorded in an auditable artifact. No unverified result is ever accepted.
+The neural side **proposes**, the symbolic side **adjudicates**, and every exchange is recorded in an auditable artifact. The default generation path may return drafts; formal checks and execution tests have separate scopes and are not a proof of arbitrary generated code.
 
 ### What You Get
 
 | Capability | Description |
 |---|---|
 | **Solution generation** | `noema think "Real-time Chat"` — full architecture, stack, code, optimizations, security |
-| **Formal verification (Z3)** | Every hypothesis is checked against a symbolic contract extracted from requirements. Solver unavailable → solution rejected (fail-closed). A rejected candidate returns CEGIS feedback: the `unsat_core` naming the conflicting requirements, or a concrete counterexample to refine against |
+| **Formal verification (Z3)** | With neurosymbolic mode enabled, candidates are checked against encoded constraints; solver failure rejects that formal check. CoT fallback is configurable. A rejected candidate returns CEGIS feedback: the `unsat_core` naming the conflicting requirements, or a concrete counterexample to refine against |
 | **Pre-run static analysis** | Pure AST pass: syntax, import hygiene, undefined names — verdict before untrusted code ever runs |
 | **Sandboxed execution** | Docker isolation: no network, CPU/memory/time limits. Static verdict short-circuits execution |
 | **Reasoning audit** | Every thought step, Z3 verdict, and AST check is recorded. Old verdicts are re-verified deterministically — no LLM needed |
@@ -109,7 +109,7 @@ The neural side **proposes**, the symbolic side **adjudicates**, and every excha
 | **Model routing (opt-in)** | `NOEMA_LLM__ROUTER=linucb` hands arm selection to a LinUCB contextual bandit updated from verified outcomes (Sherman-Morrison rank-1 inverse updates). Budget exhausted → `BudgetExceededError`, never an unmodelled call; a corrupt checkpoint raises instead of resetting |
 | **Reproducible benchmarks** | One task matrix across providers/models → `results.json` + CSV summaries with per-file token/cost breakdown |
 | **Verified training data** | `noema train export-dpo` / `export-grpo` build RLVR datasets from rollouts that already passed verification; `calibrate-judge` reports out-of-sample k-fold Brier/ECE for the judge |
-| **Production API** | FastAPI: rate limiting, API keys, per-tenant quotas, request timeout guard (504 + exempt paths), RFC 7807, Prometheus metrics, SSE streaming |
+| **HTTP API** | FastAPI: rate limiting, API keys, per-tenant quotas, request timeout guard (504 + exempt paths), RFC 7807, Prometheus metrics, SSE streaming |
 | **Grid federation** | `noema grid federate`: subtasks delegated to peers via gRPC with circuit breaker and retry. Local fallback when peers are down. Every node's contribution recorded in an auditable ledger |
 | **Grid dashboard** | `GET /grid` and `noema grid status`: live fleet state — latency, tokens, errors per node + cluster totals |
 
@@ -305,7 +305,7 @@ noema/
 
 | Metric | Value |
 |---|---|
-| **Tests** | 2,782 collected — unit, hypothesis property and pytest-benchmark cases (2,765 passed + 17 skipped on Ubuntu / 3.12) |
+| **Tests** | Unit, property and benchmark tests; see [CI results by commit](https://github.com/ssrjkk/noema/actions) |
 | **Source files** | 225 Python files under `noema/` (160 modules + 65 package `__init__`) |
 | **Lines of code** | 43,463 lines, 36,815 of them code (the rest blank and comments) |
 | **CI** | Ruff lint + format, encoding/mojibake gate, mypy, bandit + pip-audit, golden eval, merge gate |

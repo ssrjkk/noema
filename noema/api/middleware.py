@@ -87,7 +87,7 @@ class RequestSizeLimitMiddleware:
                     body.extend(chunk)
                     if not message.get("more_body", False):
                         break
-        
+
         except TimeoutError:
             response = JSONResponse(status_code=408, content={"error": "request_body_timeout"})
             await response(scope, receive, send)

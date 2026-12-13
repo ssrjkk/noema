@@ -77,15 +77,22 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 # The server and ARQ worker currently share mutable engine stores.
                 # Do not let a tenant credential reach another tenant's memory or
                 # global task/experiment/webhook state until engines are isolated.
-                if path == "/think" or path.startswith(
-                    ("/think/", "/tasks/", "/knowledge/", "/experiments", "/webhooks/", "/grid")
-                ):
+                shared_prefixes = (
+                    "/think", "/tasks", "/knowledge", "/experiments", "/webhooks", "/grid"
+                )
+                if any(path == prefix or path.startswith(prefix + "/") for prefix in shared_prefixes):
                     return JSONResponse(
                         status_code=503,
                         content={
                             "error": "tenant_isolation_unavailable",
                             "message": "This operation requires an isolated Noema deployment",
                         },
+                    )
+                # Deny by default, including new routes until reviewed for isolation.
+                if request.method != "GET" or path != "/features":
+                    return JSONResponse(
+                        status_code=403,
+                        content={"error": "master_required", "message": "Master API key required"},
                     )
                 token = set_tenant_id(tenant_id)
                 try:

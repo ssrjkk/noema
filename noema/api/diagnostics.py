@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from fastapi import APIRouter, Request
 
+from noema import __version__
 from noema.config.settings import get_settings
 from noema.db.engine import get_db
 
@@ -44,7 +45,7 @@ async def _check_component(
         return {
             "component": name,
             "status": "error",
-            "detail": str(e),
+            "detail": type(e).__name__,
             "duration_ms": round((time.monotonic() - start) * 1000, 1),
         }
 
@@ -70,9 +71,11 @@ async def diagnostics(request: Request) -> dict[str, Any]:
             import redis.asyncio as aioredis
 
             r = aioredis.from_url(settings.redis.url, socket_timeout=3.0)
-            await r.ping()
-            await r.aclose()
-            return {"status": "ok"}
+            try:
+                await r.ping()
+                return {"status": "ok"}
+            finally:
+                await r.aclose()
         except Exception:
             return {"status": "error"}
 
@@ -98,6 +101,6 @@ async def diagnostics(request: Request) -> dict[str, Any]:
         "healthy": all_ok,
         "uptime_s": uptime_s,
         "checks": checks,
-        "version": "1.0.0",
+        "version": __version__,
         "timestamp": time.time(),
     }

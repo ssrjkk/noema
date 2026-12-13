@@ -239,3 +239,17 @@ cancellation, timeout or output overflow Noema reaps the Docker CLI and requests
 explicit container removal. If the daemon cannot confirm removal, a warning is
 logged; operators still need daemon-level monitoring. The code-validation Docker
 environment is a separate execution path and is not covered by this limit yet.
+
+### Development deployment and request limits
+
+Compose now publishes its host ports on loopback only and requires a nonempty
+`NOEMA_API_KEY` in the Compose interpolation environment. Use that key in
+`X-API-Key` requests. Do not expose the development server or databases directly.
+Tenant credentials are deny-by-default; only the reviewed GET feature route
+is available beyond public endpoints while shared engine state is not isolated.
+The request-body read deadline is separate from the handler timeout; when the
+handler timeout is disabled, reads remain bounded to 60 seconds.
+Checkpoint files use versioned SHA-256 identities; legacy entries are accepted
+only if both embedded IDs match the requested identity. A missing pytest summary
+cannot imply a passed test. Numeric contracts use rational literals rather than
+binary64 coercion; provide decimal strings for precision beyond JSON floats.
