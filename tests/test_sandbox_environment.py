@@ -9,7 +9,6 @@ runs without Docker, network access, or a Unix host.
 
 from __future__ import annotations
 
-import os
 import platform
 import subprocess
 from pathlib import Path
@@ -218,12 +217,14 @@ class TestBuildIsolatedEnv:
         for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             assert env[key] == ""
 
-    def test_whitelists_path(self):
-        with patch.dict(os.environ, {"PATH": "/usr/bin", "HOME": "/home/user", "SECRET": "nope"}):
-            env = _build_isolated_env()
-            assert "PATH" in env
-            assert "HOME" in env
-            assert "SECRET" not in env
+    def test_whitelists_path(self, monkeypatch):
+        monkeypatch.setenv("PATH", "/usr/bin")
+        monkeypatch.setenv("HOME", "/home/user")
+        monkeypatch.setenv("SECRET", "nope")
+        env = _build_isolated_env()
+        assert "PATH" in env
+        assert "HOME" in env
+        assert "SECRET" not in env
 
 
 # ===================================================================

@@ -57,15 +57,12 @@ def _clear_global_cache() -> Iterator[None]:
 
 
 @pytest.fixture
-def chaotic_env(request: pytest.FixtureRequest) -> Iterator[None]:
+def chaotic_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Wipe NOEMA_*/proxy vars and poison one override; restore afterwards."""
-    saved = dict(os.environ)
-    try:
-        if request.config.getoption("--chaos"):
-            for key in [k for k in os.environ if k.startswith("NOEMA_") or "PROXY" in k.upper()]:
-                os.environ.pop(key, None)
-            os.environ["NOEMA_API__HOST"] = "chaos-broken-host"
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
+    # Rebuilding the full environment loses inherited empty values on Windows,
+    # including GIT_CONFIG_VALUE_* needed by subsequent Git subprocesses.
+    if request.config.getoption("--chaos"):
+        for key in list(os.environ):
+            if key.startswith("NOEMA_") or "PROXY" in key.upper():
+                monkeypatch.delenv(key)
+        monkeypatch.setenv("NOEMA_API__HOST", "chaos-broken-host")
