@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from noema.pipelines.engine import (
     Pipeline,
     PipelineResult,
@@ -422,3 +424,36 @@ async def test_retry_success_clears_previous_attempt_error():
     )
     assert result.success
     assert result.steps[0].error is None
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"retry_count": -1},
+        {"retry_count": True},
+        {"timeout": 0},
+        {"timeout": float("nan")},
+        {"timeout": float("inf")},
+    ],
+)
+def test_invalid_step_configuration_rejected(config):
+    pipeline = Pipeline("validation")
+    with pytest.raises(ValueError):
+        pipeline.add_step("step", **config)
+    assert pipeline.steps == []
+
+
+async def test_sync_observer_and_failed_observer_preserve_result():
+    seen = []
+
+    def failing_observer(step):
+        raise RuntimeError("observer unavailable")
+
+    pipeline = Pipeline("observers").add_step("step")
+    pipeline.on_step_complete(failing_observer).on_step_complete(
+        lambda step: seen.append(step.name)
+    )
+    result = await pipeline.execute(_make_task())
+    assert result.success
+    assert result.completed_steps == 1
+    assert seen == ["step"]
