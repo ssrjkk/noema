@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -73,7 +73,6 @@ class Pipeline:
     def __init__(self, name: str) -> None:
         self.name = name
         self.steps: list[PipelineStep] = []
-        self._context: dict[str, Any] = {}
         self._on_step_complete: list[Callable] = []
         self._on_error: list[Callable] = []
 
@@ -118,8 +117,10 @@ class Pipeline:
         initial_context: dict[str, Any] | None = None,
     ) -> PipelineResult:
         """Execute the pipeline."""
-        self._context = initial_context or {}
-        self._context["task"] = task
+        # Each run owns its context and runtime step state. The pipeline itself
+        # only holds reusable step definitions and hooks.
+        context = dict(initial_context or {})
+        context["task"] = task
 
         result = PipelineResult(
             pipeline_name=self.name,
@@ -128,11 +129,18 @@ class Pipeline:
         )
         t0 = time.monotonic()
 
-        for step in self.steps:
+        for definition in self.steps:
+            step = replace(
+                definition,
+                status=StepStatus.PENDING,
+                result={},
+                error=None,
+                duration_ms=0.0,
+            )
             result.steps.append(step)
 
             # Condition check
-            if step.condition and not step.condition(self._context):
+            if step.condition and not step.condition(context):
                 step.status = StepStatus.SKIPPED
                 logger.info(f"[Pipeline:{self.name}] Step '{step.name}' skipped (condition)")
                 continue
@@ -143,25 +151,29 @@ class Pipeline:
 
             for attempt in range(step.retry_count + 1):
                 try:
-                    if step.kernel_name and noema:
-                        kernel = noema.kernels.get(step.kernel_name)
+                    if step.kernel_name:
+                        kernel = noema.kernels.get(step.kernel_name) if noema is not None else None
                         if kernel:
                             step.result = await asyncio.wait_for(
                                 kernel.execute(task, **step.config, phase=step.phase),
                                 timeout=step.timeout_seconds,
                             )
                         else:
-                            step.result = {"error": f"Kernel '{step.kernel_name}' not found"}
+                            step.error = f"Kernel '{step.kernel_name}' not found"
+                            step.result = {"error": step.error}
+                            step.status = StepStatus.FAILED
+                            break
                     elif step.func:
                         step.result = await asyncio.wait_for(
-                            step.func(task, self._context, **step.config),
+                            step.func(task, context, **step.config),
                             timeout=step.timeout_seconds,
                         )
                     else:
                         step.result = {"status": "noop"}
 
+                    step.error = None
                     step.status = StepStatus.COMPLETED
-                    self._context[step.name] = step.result
+                    context[step.name] = step.result
                     break
 
                 except TimeoutError:
@@ -196,7 +208,7 @@ class Pipeline:
                 logger.error(f"[Pipeline:{self.name}] Step '{step.name}' failed: {step.error}")
 
         result.total_duration_ms = max(0.1, (time.monotonic() - t0) * 1000)
-        result.final_output = self._context
+        result.final_output = context
         return result
 
 
