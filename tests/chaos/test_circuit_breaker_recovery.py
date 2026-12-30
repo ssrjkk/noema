@@ -154,3 +154,78 @@ class TestCircuitBreakerRecovery:
 
         assert await cb.execute(healthy) == "ok"
         assert cb.state == CircuitState.CLOSED
+
+    @pytest.mark.parametrize("old_half_open", [False, True])
+    @pytest.mark.parametrize("old_failed", [False, True])
+    async def test_stale_outcome_cannot_change_new_recovery(self, old_half_open, old_failed):
+        # A call admitted before the outage (or in an earlier recovery
+        # generation) can complete after a new set of probes has started.
+        max_probes = 2 if old_half_open else 1
+        cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0, half_open_max=max_probes)
+
+        async def failed():
+            raise ValueError("temporary failure")
+
+        async def healthy():
+            return "ok"
+
+        async def delayed(started, release, fail=False):
+            started.set()
+            await release.wait()
+            if fail:
+                raise ValueError("late failure")
+            return "ok"
+
+        if old_half_open:
+            with pytest.raises(ValueError):
+                await cb.execute(failed)
+        old_started, old_release = asyncio.Event(), asyncio.Event()
+        old = asyncio.create_task(cb.execute(delayed, old_started, old_release, old_failed))
+        tasks = [old]
+        releases = [old_release]
+        try:
+            await old_started.wait()
+            with pytest.raises(ValueError):
+                await cb.execute(failed)
+            # Fill every slot in the newer half-open generation.
+            for _ in range(max_probes):
+                started, release = asyncio.Event(), asyncio.Event()
+                releases.append(release)
+                tasks.append(asyncio.create_task(cb.execute(delayed, started, release)))
+                await started.wait()
+            old_release.set()
+            if old_failed:
+                with pytest.raises(ValueError, match="late failure"):
+                    await old
+            else:
+                assert await old == "ok"
+            assert cb.state == CircuitState.HALF_OPEN
+            with pytest.raises(CircuitBreakerError):
+                await cb.execute(healthy)
+        finally:
+            for release in releases:
+                release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        assert cb.state == CircuitState.CLOSED
+
+    async def test_reset_discards_outcomes_from_before_reset(self):
+        cb = CircuitBreaker(failure_threshold=1)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def pending_failure():
+            started.set()
+            await release.wait()
+            raise ValueError("late failure")
+
+        task = asyncio.create_task(cb.execute(pending_failure))
+        try:
+            await started.wait()
+            cb.reset()
+            release.set()
+            with pytest.raises(ValueError, match="late failure"):
+                await task
+            assert cb.state == CircuitState.CLOSED
+            assert cb.stats()["failure_count"] == 0
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)

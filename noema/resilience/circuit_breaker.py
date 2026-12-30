@@ -59,7 +59,7 @@ class CircuitBreaker:
         self._success_count = 0
         self._last_failure_time = 0.0
         self._half_open_calls = 0
-        self._half_open_generation = 0
+        self._generation = 0
 
     @property
     def state(self) -> CircuitState:
@@ -69,7 +69,7 @@ class CircuitBreaker:
         ):
             self._state = CircuitState.HALF_OPEN
             self._half_open_calls = 0
-            self._half_open_generation += 1
+            self._generation += 1
             log.info("circuit_half_open", circuit=self.name)
         return self._state
 
@@ -78,6 +78,7 @@ class CircuitBreaker:
         self._success_count += 1
         if self._state == CircuitState.HALF_OPEN:
             self._state = CircuitState.CLOSED
+            self._generation += 1
             log.info("circuit_closed", circuit=self.name)
 
     def _on_failure(self) -> None:
@@ -87,9 +88,11 @@ class CircuitBreaker:
 
         if self._state == CircuitState.HALF_OPEN:
             self._state = CircuitState.OPEN
+            self._generation += 1
             log.warning("circuit_reopened", circuit=self.name)
         elif self._failure_count >= self.failure_threshold:
             self._state = CircuitState.OPEN
+            self._generation += 1
             log.warning(
                 "circuit_opened",
                 circuit=self.name,
@@ -106,7 +109,7 @@ class CircuitBreaker:
         if current_state == CircuitState.OPEN:
             raise CircuitBreakerError(self._last_failure_time + self.recovery_timeout)
 
-        generation = self._half_open_generation
+        generation = self._generation
         if current_state == CircuitState.HALF_OPEN:
             if self._half_open_calls >= self.half_open_max:
                 raise CircuitBreakerError(self._last_failure_time + self.recovery_timeout)
@@ -114,12 +117,17 @@ class CircuitBreaker:
 
         try:
             result = await func(*args, **kwargs)
-            self._on_success()
+            # An earlier call can finish after another call opened, recovered,
+            # or reset the circuit. Its result belongs to the caller, not to
+            # the newer circuit state or its recovery probe quota.
+            if generation == self._generation:
+                self._on_success()
             return result
         except CircuitBreakerError:
             raise
         except Exception:
-            self._on_failure()
+            if generation == self._generation:
+                self._on_failure()
             raise
         finally:
             # Cancellation (including request timeout) and a nested breaker
@@ -129,15 +137,17 @@ class CircuitBreaker:
             if (
                 current_state == CircuitState.HALF_OPEN
                 and self._state == CircuitState.HALF_OPEN
-                and generation == self._half_open_generation
+                and generation == self._generation
             ):
                 self._half_open_calls -= 1
 
     def reset(self) -> None:
-        """Force reset to CLOSED."""
+        """Force reset to CLOSED, discarding outstanding earlier outcomes."""
         self._state = CircuitState.CLOSED
+        self._generation += 1
         self._failure_count = 0
         self._success_count = 0
+        self._half_open_calls = 0
 
     def stats(self) -> dict[str, Any]:
         return {
