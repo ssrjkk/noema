@@ -394,6 +394,20 @@ class TestNeuralInterfaceStartStop:
         await ni.stop()
         assert ni._batch_processor_task is None
 
+    @pytest.mark.asyncio
+    async def test_start_after_stop_restarts_processor(self):
+        ni = NeuralInterface()
+        await ni.start()
+        old = ni._batch_processor_task
+        await ni.stop()
+        await ni.start()
+        try:
+            assert ni._batch_processor_task is not old
+            assert ni._batch_processor_task is not None
+            assert not ni._batch_processor_task.done()
+        finally:
+            await ni.stop()
+
 
 # ── NeuralInterface: _ensure_client ───────────────────────────────────
 
@@ -836,6 +850,52 @@ class TestNeuralInterfaceProcessBatch:
         await ni._process_batch([])
         # Should not call the client
         ni._client.chat.completions.create.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_before_batch_skips_request_and_completes_remaining(self):
+        ni = NeuralInterface()
+        response = LLMResponse(content="ok", tokens_used=1, latency_ms=0, model="fixture")
+        ni._execute_request = AsyncMock(return_value=response)
+        loop = asyncio.get_running_loop()
+        cancelled, remaining = loop.create_future(), loop.create_future()
+        cancelled.cancel()
+        req1, req2 = LLMRequest(messages=[]), LLMRequest(messages=[])
+        await ni._process_batch([(req1, cancelled), (req2, remaining)])
+        assert cancelled.cancelled()
+        assert remaining.result() is response
+        ni._execute_request.assert_awaited_once_with(req2)
+
+    @pytest.mark.asyncio
+    async def test_cancelled_while_request_runs_does_not_abort_batch(self):
+        ni = NeuralInterface()
+        response = LLMResponse(content="ok", tokens_used=1, latency_ms=0, model="fixture")
+        loop = asyncio.get_running_loop()
+        cancelled, remaining = loop.create_future(), loop.create_future()
+        req1, req2 = LLMRequest(messages=[]), LLMRequest(messages=[])
+
+        async def execute(request):
+            if request is req1:
+                cancelled.cancel()
+            return response
+
+        ni._execute_request = AsyncMock(side_effect=execute)
+        await ni._process_batch([(req1, cancelled), (req2, remaining)])
+        assert cancelled.cancelled()
+        assert remaining.result() is response
+        assert ni._execute_request.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_batch_respects_open_circuit_before_provider_call(self):
+        ni = NeuralInterface()
+        ni._execute_request = AsyncMock()
+        ni.circuit_breaker.state = CircuitState.OPEN
+        ni.circuit_breaker.last_failure_time = datetime.now(UTC)
+        future = asyncio.get_running_loop().create_future()
+        await ni._process_batch([(LLMRequest(messages=[]), future)])
+        assert future.done()
+        with pytest.raises(CircuitOpenError):
+            future.result()
+        ni._execute_request.assert_not_awaited()
 
 
 # ── NeuralInterface: _batch_processor ─────────────────────────────────

@@ -149,7 +149,7 @@ class NeuralInterface:
         )
 
     async def start(self) -> None:
-        if not self._batch_processor_task:
+        if self._batch_processor_task is None or self._batch_processor_task.done():
             self._batch_processor_task = asyncio.create_task(self._batch_processor())
             logger.info("batch_processor_started")
 
@@ -319,11 +319,18 @@ class NeuralInterface:
 
     async def _process_batch(self, batch: list[tuple[LLMRequest, asyncio.Future]]) -> None:
         for request, future in batch:
+            # A caller may cancel before its turn. Neither spend a provider
+            # request on it nor let its terminal future abort the remaining batch.
+            if future.done():
+                continue
             try:
-                response = await self._execute_request(request)
-                future.set_result(response)
+                response = await self.circuit_breaker.call(self._execute_request, request)
             except Exception as e:
-                future.set_exception(e)
+                if not future.done():
+                    future.set_exception(e)
+            else:
+                if not future.done():
+                    future.set_result(response)
 
     def _calculate_backoff(self, attempt: int) -> float:
         delay = min(self.base_delay * (2**attempt), self.max_delay)
