@@ -59,6 +59,7 @@ class CircuitBreaker:
         self._success_count = 0
         self._last_failure_time = 0.0
         self._half_open_calls = 0
+        self._half_open_generation = 0
 
     @property
     def state(self) -> CircuitState:
@@ -68,6 +69,7 @@ class CircuitBreaker:
         ):
             self._state = CircuitState.HALF_OPEN
             self._half_open_calls = 0
+            self._half_open_generation += 1
             log.info("circuit_half_open", circuit=self.name)
         return self._state
 
@@ -104,6 +106,7 @@ class CircuitBreaker:
         if current_state == CircuitState.OPEN:
             raise CircuitBreakerError(self._last_failure_time + self.recovery_timeout)
 
+        generation = self._half_open_generation
         if current_state == CircuitState.HALF_OPEN:
             if self._half_open_calls >= self.half_open_max:
                 raise CircuitBreakerError(self._last_failure_time + self.recovery_timeout)
@@ -118,6 +121,17 @@ class CircuitBreaker:
         except Exception:
             self._on_failure()
             raise
+        finally:
+            # Cancellation (including request timeout) and a nested breaker
+            # rejection are not provider outcomes. Release the probe slot if
+            # this is still the same recovery attempt; do not decrement a
+            # newer generation after concurrent probes reopen the circuit.
+            if (
+                current_state == CircuitState.HALF_OPEN
+                and self._state == CircuitState.HALF_OPEN
+                and generation == self._half_open_generation
+            ):
+                self._half_open_calls -= 1
 
     def reset(self) -> None:
         """Force reset to CLOSED."""
