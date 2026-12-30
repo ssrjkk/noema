@@ -12,10 +12,12 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+from noema.api.auth import APIKeyAuthMiddleware
 from noema.api.cache_headers import CacheControlMiddleware
 from noema.api.middleware import (
     RequestIDMiddleware,
@@ -30,7 +32,7 @@ from noema.api.rate_limit import (
     _SlidingWindowCounter,
 )
 from noema.api.versioning import APIVersionMiddleware
-from noema.config.settings import NoemaSettings, reset_settings
+from noema.config.settings import APIKeyBinding, NoemaSettings, reset_settings
 
 _saved_settings = None
 
@@ -43,6 +45,8 @@ def _override_api_settings(**kwargs):
     _saved_settings = mod._settings
     reset_settings()
     s = NoemaSettings()
+    # Middleware tests use the in-memory counter; Redis is covered with fakeredis.
+    s.redis.url = ""
     for key, val in kwargs.items():
         setattr(s.api, key, val)
     mod._settings = s
@@ -340,6 +344,41 @@ class TestRateLimitMiddleware:
             assert resp3.status_code == 429
             body = resp3.json()
             assert body["error"] == "rate_limit_exceeded"
+
+    async def test_unverified_api_headers_share_ip_rate_limit(self, app: FastAPI):
+        _override_api_settings(
+            api_key=SecretStr(""), api_keys=[], rate_limit_enabled=True, rate_limit_rpm=1
+        )
+        app.add_middleware(RateLimitMiddleware)
+        app.add_middleware(APIKeyAuthMiddleware)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            first = await client.get("/hello", headers={"X-API-Key": "unverified-one"})
+            second = await client.get("/hello", headers={"X-API-Key": "unverified-two"})
+            third = await client.get("/hello")
+        assert first.status_code == 200
+        assert second.status_code == third.status_code == 429
+
+    async def test_authenticated_keys_have_independent_buckets(self, app: FastAPI):
+        _override_api_settings(
+            api_key=SecretStr("master-test-key"),
+            api_keys=[APIKeyBinding(key=SecretStr("tenant-test-key"), tenant_id="tenant")],
+            api_key_header="X-Noema-Key",
+            rate_limit_enabled=True,
+            rate_limit_rpm=1,
+        )
+        app.add_middleware(RateLimitMiddleware)
+        app.add_middleware(APIKeyAuthMiddleware)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            master = {"X-Noema-Key": "master-test-key"}
+            tenant = {"X-Noema-Key": "tenant-test-key"}
+            assert (await client.get("/features", headers=master)).status_code == 200
+            assert (await client.get("/features", headers=tenant)).status_code == 200
+            assert (await client.get("/features", headers=master)).status_code == 429
+            assert (await client.get("/features", headers=tenant)).status_code == 429
+            invalid = {"X-Noema-Key": "unverified-value"}
+            assert (await client.get("/features", headers=invalid)).status_code == 403
 
     async def test_public_paths_not_rate_limited(self, app: FastAPI):
         _override_api_settings(rate_limit_enabled=True, rate_limit_rpm=0)
