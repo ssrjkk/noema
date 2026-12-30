@@ -233,7 +233,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # In auth-disabled mode or a standalone rate limiter, a client-provided
         # header is not an identity and must not create a fresh rate-limit bucket.
         digest = getattr(request.state, "authenticated_api_key_digest", None)
-        if digest:
+        if isinstance(digest, str) and digest:
             return "k:" + digest
         peer = request.client.host if request.client else ""
         forwarded = request.headers.get("X-Forwarded-For", "")
