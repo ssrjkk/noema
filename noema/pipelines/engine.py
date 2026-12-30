@@ -161,11 +161,21 @@ class Pipeline:
             )
             result.steps.append(step)
 
-            # Condition check
-            if step.condition and not step.condition(context):
-                step.status = StepStatus.SKIPPED
-                logger.info(f"[Pipeline:{self.name}] Step '{step.name}' skipped (condition)")
-                continue
+            # An invalid prerequisite must stop the pipeline, as before, but
+            # keep a typed failure result rather than losing completed state.
+            try:
+                if step.condition and not step.condition(context):
+                    step.status = StepStatus.SKIPPED
+                    logger.info(f"[Pipeline:{self.name}] Step '{step.name}' skipped (condition)")
+                    continue
+            except Exception as exc:
+                step.status = StepStatus.FAILED
+                step.error = f"Condition failed: {exc}"
+                result.success = False
+                await self._notify(self._on_step_complete, step)
+                await self._notify(self._on_error, step, step.error)
+                logger.error(f"[Pipeline:{self.name}] Step '{step.name}' failed: {step.error}")
+                break
 
             # Execution with retry
             step.status = StepStatus.RUNNING

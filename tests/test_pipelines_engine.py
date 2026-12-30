@@ -457,3 +457,24 @@ async def test_sync_observer_and_failed_observer_preserve_result():
     assert result.success
     assert result.completed_steps == 1
     assert seen == ["step"]
+
+
+async def test_condition_error_records_failure_and_stops_pipeline():
+    def bad_condition(context):
+        raise ValueError("missing local prerequisite")
+
+    body = AsyncMock()
+    later = AsyncMock()
+    observer = AsyncMock()
+    pipeline = Pipeline("condition")
+    pipeline.add_step("guarded", func=body, condition=bad_condition)
+    pipeline.add_step("later", func=later).on_error(observer)
+    result = await pipeline.execute(_make_task())
+    assert not result.success
+    assert result.failed_steps == 1
+    assert result.steps[0].status == StepStatus.FAILED
+    assert result.steps[0].error is not None
+    assert "missing local prerequisite" in result.steps[0].error
+    body.assert_not_called()
+    later.assert_not_called()
+    observer.assert_awaited_once()
