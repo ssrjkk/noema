@@ -198,3 +198,21 @@ def test_nonfinite_cell_count_does_not_hide_valid_runs(tmp_path):
         _run_summary("good", [_summary_rows("fixture", "good", 0.8)]),
     )
     assert [row.model for row in compute_leaderboard(tmp_path)] == ["good"]
+
+
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [
+        ("mean_judge_score", float("nan")),
+        ("mean_latency_ms", "unknown"),
+        ("mean_total_tokens", None),
+        ("mean_cost", float("inf")),
+        ("error_rate", True),
+    ],
+)
+def test_explicitly_invalid_metric_does_not_become_a_real_zero(tmp_path, field, bad_value):
+    bad = _summary_rows("fixture", "invalid", 0.9, **{field: bad_value})
+    good = _summary_rows("fixture", "valid", 0.8)
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [bad, good]))
+    rows = compute_leaderboard(tmp_path)
+    assert [row.model for row in rows] == ["valid"]

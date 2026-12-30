@@ -123,7 +123,17 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
             if isinstance(raw_n, bool) or not count.is_integer() or not 1 <= count <= 2**53 - 1:
                 continue
             n = int(count)
-            score = _to_float(row.get(_SCORE_KEY))
+            metric_keys = (_SCORE_KEY, _LATENCY_KEY, _TOKENS_KEY, _COST_KEY, _ERROR_KEY)
+            raw_metrics = [row.get(metric, 0.0) for metric in metric_keys]
+            # Missing optional legacy metrics keep their previous default.
+            # Explicitly malformed values are not real zero measurements.
+            metrics = [_to_float(value, math.nan) for value in raw_metrics]
+            if any(isinstance(value, bool) for value in raw_metrics) or not all(
+                math.isfinite(value) for value in metrics
+            ):
+                log.warning("leaderboard_skip_invalid_metrics", path=str(run_dir / "summary.json"))
+                continue
+            score, latency, tokens, cost, error_rate = metrics
             key = (provider, model)
             out = acc.setdefault(key, LeaderboardRow(provider, model))
             prev_cells = out.cells
