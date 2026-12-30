@@ -171,3 +171,30 @@ def test_flat_run_layout_supported(tmp_path):
     )
     rows = compute_leaderboard(tmp_path)
     assert rows[0].key == ("openai", "gpt-4")
+
+
+def test_zero_worst_score_and_run_sandbox_average_are_preserved(tmp_path):
+    for i, (score, sandbox) in enumerate([(0, 0), (0.5, 1), (1, 1)], 1):
+        row = _summary_rows(
+            "fixture", "model", score, n=i, sandbox_pass_rate=sandbox, mean_cost=0.000015
+        )
+        _write_summary(tmp_path, [f"run{i}", "summary.json"], _run_summary(f"run{i}", [row]))
+    (row,) = compute_leaderboard(tmp_path)
+    assert row.worst_score == 0
+    assert row.mean_judge_score == pytest.approx(2 / 3)
+    assert row.sandbox_pass_rate == pytest.approx(2 / 3)
+    assert row.mean_cost == pytest.approx(0.000015)
+
+
+def test_nonfinite_cell_count_does_not_hide_valid_runs(tmp_path):
+    _write_summary(
+        tmp_path,
+        ["broken", "summary.json"],
+        {"summary": [_summary_rows("fixture", "bad", 1, n=float("inf"))]},
+    )
+    _write_summary(
+        tmp_path,
+        ["good", "summary.json"],
+        _run_summary("good", [_summary_rows("fixture", "good", 0.8)]),
+    )
+    assert [row.model for row in compute_leaderboard(tmp_path)] == ["good"]

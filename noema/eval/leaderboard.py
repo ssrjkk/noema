@@ -13,6 +13,7 @@ writes — no re-execution.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -72,7 +73,7 @@ class LeaderboardRow:
 def _read_summary_rows(path: Path) -> list[dict[str, Any]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+    except (json.JSONDecodeError, UnicodeError, OSError) as exc:
         log.warning("leaderboard_skip_corrupt", path=str(path), error=str(exc))
         return []
     summary = data.get("summary") if isinstance(data, dict) else None
@@ -95,8 +96,9 @@ def _run_dirs(root: Path) -> Iterable[Path]:
 
 def _to_float(value: Any, default: float = 0.0) -> float:
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -108,6 +110,7 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
     """
     root = Path(root)
     acc: dict[tuple[str, str], LeaderboardRow] = {}
+    sandbox_runs: dict[tuple[str, str], int] = {}
 
     for run_dir in _run_dirs(root):
         for row in _read_summary_rows(run_dir / "summary.json"):
@@ -115,9 +118,14 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
             model = str(row.get("model", ""))
             if not provider or not model:
                 continue
-            n = max(1, int(_to_float(row.get("n", 0))))
+            raw_n = row.get("n", 1)
+            count = _to_float(raw_n)
+            if isinstance(raw_n, bool) or not count.is_integer() or not 1 <= count <= 2**53 - 1:
+                continue
+            n = int(count)
             score = _to_float(row.get(_SCORE_KEY))
-            out = acc.setdefault((provider, model), LeaderboardRow(provider, model))
+            key = (provider, model)
+            out = acc.setdefault(key, LeaderboardRow(provider, model))
             prev_cells = out.cells
             out.runs += 1
             out.cells += n
@@ -132,13 +140,20 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
             out.error_rate = _weighted(
                 out.error_rate, prev_cells, _to_float(row.get(_ERROR_KEY)), n
             )
-            out.best_score = max(out.best_score, score)
-            out.worst_score = score if out.worst_score == 0.0 else min(out.worst_score, score)
+            out.best_score = score if prev_cells == 0 else max(out.best_score, score)
+            out.worst_score = score if prev_cells == 0 else min(out.worst_score, score)
             sandbox = row.get(_SANDBOX_KEY)
-            if isinstance(sandbox, (int, float)):
+            if isinstance(sandbox, (int, float)) and 0.0 <= sandbox <= 1.0:
+                # Legacy summaries do not record the sandbox-tested cell count.
+                # Average each observed run's rate once rather than inventing a
+                # denominator or making later runs count more than earlier ones.
                 val = float(sandbox)
+                observed = sandbox_runs.get(key, 0)
                 current = out.sandbox_pass_rate
-                out.sandbox_pass_rate = val if current is None else (current + val) / 2.0
+                out.sandbox_pass_rate = (
+                    val if current is None else _weighted(current, observed, val, 1)
+                )
+                sandbox_runs[key] = observed + 1
 
     rows = list(acc.values())
     rows.sort(
@@ -160,7 +175,7 @@ def _weighted(current: float, current_n: int, value: float, new_n: int) -> float
     if total <= 0:
         return 0.0
     # current is the previous weighted mean over `current_n` cells already.
-    return round((current * current_n + value * new_n) / total, 4)
+    return (current * current_n + value * new_n) / total
 
 
 def render_markdown(rows: list[LeaderboardRow]) -> str:
