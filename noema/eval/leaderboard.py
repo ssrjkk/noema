@@ -114,9 +114,12 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
 
     for run_dir in _run_dirs(root):
         for row in _read_summary_rows(run_dir / "summary.json"):
-            provider = str(row.get("provider", ""))
-            model = str(row.get("model", ""))
-            if not provider or not model:
+            provider = row.get("provider")
+            model = row.get("model")
+            # A missing identifier is not a model named "None" (or "{}").
+            if not isinstance(provider, str) or not isinstance(model, str):
+                continue
+            if not provider.strip() or not model.strip():
                 continue
             raw_n = row.get("n", 1)
             count = _to_float(raw_n)

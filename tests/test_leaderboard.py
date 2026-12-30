@@ -216,3 +216,12 @@ def test_explicitly_invalid_metric_does_not_become_a_real_zero(tmp_path, field, 
     _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [bad, good]))
     rows = compute_leaderboard(tmp_path)
     assert [row.model for row in rows] == ["valid"]
+
+
+@pytest.mark.parametrize("field", ["provider", "model"])
+@pytest.mark.parametrize("missing", [None, "   ", {}, 123])
+def test_unknown_identity_does_not_rank_a_phantom_model(tmp_path, field, missing):
+    valid = _summary_rows("p", "real", 0.5)
+    invalid = {**_summary_rows("p", "missing", 1.0), field: missing}
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [invalid, valid]))
+    assert [r.key for r in compute_leaderboard(tmp_path, top_n=1)] == [("p", "real")]
