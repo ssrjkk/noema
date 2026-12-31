@@ -192,8 +192,15 @@ def _weighted(current: float, current_n: int, value: float, new_n: int) -> float
     total = current_n + new_n
     if total <= 0:
         return 0.0
-    # current is the previous weighted mean over `current_n` cells already.
-    return (current * current_n + value * new_n) / total
+    # Preserve ordinary arithmetic, but a finite input can overflow when
+    # multiplied by its cell count, even though its weighted mean is finite.
+    numerator = current * current_n + value * new_n
+    if math.isfinite(numerator):
+        return numerator / total
+    mean = current * (current_n / total) + value * (new_n / total)
+    # The true weighted mean lies between the endpoints. Rounded weights
+    # near the float limit may still overshoot that bound by one ULP.
+    return min(max(current, value), max(min(current, value), mean))
 
 
 def render_markdown(rows: list[LeaderboardRow]) -> str:

@@ -266,3 +266,45 @@ def test_boolean_sandbox_rate_is_not_a_measured_fraction(tmp_path, flag):
     (row,) = compute_leaderboard(tmp_path)
     assert row.runs == 2
     assert row.sandbox_pass_rate == 0.25
+
+
+@pytest.mark.parametrize("other_fraction", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("measurement", [1e308, float.fromhex("0x1.fffffffffffffp+1023")])
+def test_finite_weighted_metrics_remain_json_serializable(tmp_path, measurement, other_fraction):
+    first = _summary_rows(
+        "fixture",
+        "large",
+        0.6,
+        n=2,
+        mean_latency_ms=measurement,
+        mean_total_tokens=measurement,
+        mean_cost=measurement,
+        error_rate=0.1,
+    )
+    half = _summary_rows(
+        "fixture",
+        "large",
+        0.9,
+        n=3,
+        mean_latency_ms=measurement * other_fraction,
+        mean_total_tokens=measurement * other_fraction,
+        mean_cost=measurement * other_fraction,
+        error_rate=0.2,
+    )
+    control = _summary_rows("fixture", "ordinary", 0.8, n=1)
+    _write_summary(tmp_path, ["one", "summary.json"], _run_summary("one", [first, control]))
+    _write_summary(tmp_path, ["two", "summary.json"], _run_summary("two", [half]))
+    rows = compute_leaderboard(tmp_path)
+    assert [row.model for row in rows] == ["ordinary", "large"]
+    ordinary, large = rows
+    assert ordinary.mean_latency_ms == 100.0
+    assert ordinary.mean_cost == 0.001
+    assert large.runs == 2
+    assert large.cells == 5
+    assert large.mean_judge_score == pytest.approx(0.78)
+    assert large.error_rate == pytest.approx(0.16)
+    expected = measurement * ((2 + 3 * other_fraction) / 5)
+    assert large.mean_latency_ms == pytest.approx(expected)
+    assert large.mean_total_tokens == pytest.approx(expected)
+    assert large.mean_cost == pytest.approx(expected)
+    assert json.loads(json.dumps(to_dict(rows), allow_nan=False))[1]["mean_cost"] == large.mean_cost
