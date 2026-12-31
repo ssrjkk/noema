@@ -137,22 +137,19 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
                 log.warning("leaderboard_skip_invalid_metrics", path=str(run_dir / "summary.json"))
                 continue
             score, latency, tokens, cost, error_rate = metrics
+            if min(latency, tokens, cost) < 0 or not 0.0 <= error_rate <= 1.0:
+                log.warning("leaderboard_skip_invalid_metrics", path=str(run_dir / "summary.json"))
+                continue
             key = (provider, model)
             out = acc.setdefault(key, LeaderboardRow(provider, model))
             prev_cells = out.cells
             out.runs += 1
             out.cells += n
             out.mean_judge_score = _weighted(out.mean_judge_score, prev_cells, score, n)
-            out.mean_latency_ms = _weighted(
-                out.mean_latency_ms, prev_cells, _to_float(row.get(_LATENCY_KEY)), n
-            )
-            out.mean_total_tokens = _weighted(
-                out.mean_total_tokens, prev_cells, _to_float(row.get(_TOKENS_KEY)), n
-            )
-            out.mean_cost = _weighted(out.mean_cost, prev_cells, _to_float(row.get(_COST_KEY)), n)
-            out.error_rate = _weighted(
-                out.error_rate, prev_cells, _to_float(row.get(_ERROR_KEY)), n
-            )
+            out.mean_latency_ms = _weighted(out.mean_latency_ms, prev_cells, latency, n)
+            out.mean_total_tokens = _weighted(out.mean_total_tokens, prev_cells, tokens, n)
+            out.mean_cost = _weighted(out.mean_cost, prev_cells, cost, n)
+            out.error_rate = _weighted(out.error_rate, prev_cells, error_rate, n)
             out.best_score = score if prev_cells == 0 else max(out.best_score, score)
             out.worst_score = score if prev_cells == 0 else min(out.worst_score, score)
             sandbox = row.get(_SANDBOX_KEY)

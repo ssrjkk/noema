@@ -225,3 +225,23 @@ def test_unknown_identity_does_not_rank_a_phantom_model(tmp_path, field, missing
     invalid = {**_summary_rows("p", "missing", 1.0), field: missing}
     _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [invalid, valid]))
     assert [r.key for r in compute_leaderboard(tmp_path, top_n=1)] == [("p", "real")]
+
+
+@pytest.mark.parametrize(
+    ("metric", "invalid"),
+    [
+        ("mean_latency_ms", -40),
+        ("mean_total_tokens", -1),
+        ("mean_cost", -0.01),
+        ("error_rate", -0.1),
+        ("error_rate", 2),
+    ],
+)
+def test_impossible_measurement_does_not_outrank_or_contaminate_real_run(tmp_path, metric, invalid):
+    valid = _summary_rows("p", "valid", 0.9, mean_latency_ms=0, mean_cost=0, error_rate=1)
+    bad = _summary_rows("p", "invalid", 1.0, **{metric: invalid})
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [bad, valid]))
+    rows = compute_leaderboard(tmp_path)
+    assert [(row.model, row.mean_latency_ms, row.mean_cost, row.error_rate) for row in rows] == [
+        ("valid", 0, 0, 1)
+    ]
