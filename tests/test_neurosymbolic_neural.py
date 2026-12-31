@@ -198,6 +198,87 @@ class TestCircuitBreakerCall:
         func.assert_awaited_once_with("a", "b", key="val")
         assert result == "result"
 
+    @pytest.mark.asyncio
+    async def test_half_open_allows_one_probe_and_cancellation_releases_it(self):
+        cb = CircuitBreaker(failure_threshold=1, recovery_timeout=60)
+        cb._on_failure()
+        cb.last_failure_time = datetime.now(UTC) - timedelta(seconds=120)
+        started = asyncio.Event()
+
+        async def probe():
+            started.set()
+            await asyncio.Event().wait()
+
+        pending = asyncio.create_task(cb.call(probe))
+        try:
+            await started.wait()
+            assert cb.state == CircuitState.HALF_OPEN
+            with pytest.raises(CircuitOpenError):
+                await cb.call(lambda: _async_val("not allowed"))
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        assert cb.state == CircuitState.HALF_OPEN
+        assert await cb.call(lambda: _async_val("recovered")) == "recovered"
+        assert cb.state == CircuitState.CLOSED
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("old_failed", [False, True])
+    async def test_previous_request_cannot_decide_current_recovery(self, old_failed):
+        cb = CircuitBreaker(failure_threshold=1, recovery_timeout=60)
+        old_started, old_release = asyncio.Event(), asyncio.Event()
+        probe_started, probe_release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(started, release, fail=False):
+            started.set()
+            await release.wait()
+            if fail:
+                raise ValueError("late failure")
+            return "ok"
+
+        async def failed():
+            raise ValueError("temporary failure")
+
+        old = asyncio.create_task(cb.call(delayed, old_started, old_release, old_failed))
+        tasks = [old]
+        try:
+            await old_started.wait()
+            with pytest.raises(ValueError, match="temporary"):
+                await cb.call(failed)
+            cb.last_failure_time = datetime.now(UTC) - timedelta(seconds=120)
+            probe = asyncio.create_task(cb.call(delayed, probe_started, probe_release))
+            tasks.append(probe)
+            await probe_started.wait()
+            old_release.set()
+            if old_failed:
+                with pytest.raises(ValueError, match="late"):
+                    await old
+            else:
+                assert await old == "ok"
+            assert cb.state == CircuitState.HALF_OPEN
+            with pytest.raises(CircuitOpenError):
+                await cb.call(lambda: _async_val("not allowed"))
+        finally:
+            old_release.set()
+            probe_release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        assert cb.state == CircuitState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_nested_rejection_does_not_count_as_provider_failure(self):
+        cb = CircuitBreaker(failure_threshold=1, recovery_timeout=60)
+        cb._on_failure()
+        cb.last_failure_time = datetime.now(UTC) - timedelta(seconds=120)
+
+        async def rejected():
+            raise CircuitOpenError("nested circuit is open")
+
+        with pytest.raises(CircuitOpenError, match="nested"):
+            await cb.call(rejected)
+        assert cb.state == CircuitState.HALF_OPEN
+        assert await cb.call(lambda: _async_val("recovered")) == "recovered"
+        assert cb.state == CircuitState.CLOSED
+
 
 class TestCircuitBreakerOnFailure:
     def test_increments_count(self):
@@ -312,6 +393,20 @@ class TestNeuralInterfaceStartStop:
         # Should not raise
         await ni.stop()
         assert ni._batch_processor_task is None
+
+    @pytest.mark.asyncio
+    async def test_start_after_stop_restarts_processor(self):
+        ni = NeuralInterface()
+        await ni.start()
+        old = ni._batch_processor_task
+        await ni.stop()
+        await ni.start()
+        try:
+            assert ni._batch_processor_task is not old
+            assert ni._batch_processor_task is not None
+            assert not ni._batch_processor_task.done()
+        finally:
+            await ni.stop()
 
 
 # ── NeuralInterface: _ensure_client ───────────────────────────────────
@@ -755,6 +850,52 @@ class TestNeuralInterfaceProcessBatch:
         await ni._process_batch([])
         # Should not call the client
         ni._client.chat.completions.create.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_before_batch_skips_request_and_completes_remaining(self):
+        ni = NeuralInterface()
+        response = LLMResponse(content="ok", tokens_used=1, latency_ms=0, model="fixture")
+        ni._execute_request = AsyncMock(return_value=response)
+        loop = asyncio.get_running_loop()
+        cancelled, remaining = loop.create_future(), loop.create_future()
+        cancelled.cancel()
+        req1, req2 = LLMRequest(messages=[]), LLMRequest(messages=[])
+        await ni._process_batch([(req1, cancelled), (req2, remaining)])
+        assert cancelled.cancelled()
+        assert remaining.result() is response
+        ni._execute_request.assert_awaited_once_with(req2)
+
+    @pytest.mark.asyncio
+    async def test_cancelled_while_request_runs_does_not_abort_batch(self):
+        ni = NeuralInterface()
+        response = LLMResponse(content="ok", tokens_used=1, latency_ms=0, model="fixture")
+        loop = asyncio.get_running_loop()
+        cancelled, remaining = loop.create_future(), loop.create_future()
+        req1, req2 = LLMRequest(messages=[]), LLMRequest(messages=[])
+
+        async def execute(request):
+            if request is req1:
+                cancelled.cancel()
+            return response
+
+        ni._execute_request = AsyncMock(side_effect=execute)
+        await ni._process_batch([(req1, cancelled), (req2, remaining)])
+        assert cancelled.cancelled()
+        assert remaining.result() is response
+        assert ni._execute_request.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_batch_respects_open_circuit_before_provider_call(self):
+        ni = NeuralInterface()
+        ni._execute_request = AsyncMock()
+        ni.circuit_breaker.state = CircuitState.OPEN
+        ni.circuit_breaker.last_failure_time = datetime.now(UTC)
+        future = asyncio.get_running_loop().create_future()
+        await ni._process_batch([(LLMRequest(messages=[]), future)])
+        assert future.done()
+        with pytest.raises(CircuitOpenError):
+            future.result()
+        ni._execute_request.assert_not_awaited()
 
 
 # ── NeuralInterface: _batch_processor ─────────────────────────────────

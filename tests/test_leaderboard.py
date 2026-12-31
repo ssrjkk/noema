@@ -171,3 +171,140 @@ def test_flat_run_layout_supported(tmp_path):
     )
     rows = compute_leaderboard(tmp_path)
     assert rows[0].key == ("openai", "gpt-4")
+
+
+def test_zero_worst_score_and_run_sandbox_average_are_preserved(tmp_path):
+    for i, (score, sandbox) in enumerate([(0, 0), (0.5, 1), (1, 1)], 1):
+        row = _summary_rows(
+            "fixture", "model", score, n=i, sandbox_pass_rate=sandbox, mean_cost=0.000015
+        )
+        _write_summary(tmp_path, [f"run{i}", "summary.json"], _run_summary(f"run{i}", [row]))
+    (row,) = compute_leaderboard(tmp_path)
+    assert row.worst_score == 0
+    assert row.mean_judge_score == pytest.approx(2 / 3)
+    assert row.sandbox_pass_rate == pytest.approx(2 / 3)
+    assert row.mean_cost == pytest.approx(0.000015)
+
+
+def test_nonfinite_cell_count_does_not_hide_valid_runs(tmp_path):
+    _write_summary(
+        tmp_path,
+        ["broken", "summary.json"],
+        {"summary": [_summary_rows("fixture", "bad", 1, n=float("inf"))]},
+    )
+    _write_summary(
+        tmp_path,
+        ["good", "summary.json"],
+        _run_summary("good", [_summary_rows("fixture", "good", 0.8)]),
+    )
+    assert [row.model for row in compute_leaderboard(tmp_path)] == ["good"]
+
+
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [
+        ("mean_judge_score", float("nan")),
+        ("mean_latency_ms", "unknown"),
+        ("mean_total_tokens", None),
+        ("mean_cost", float("inf")),
+        ("error_rate", True),
+    ],
+)
+def test_explicitly_invalid_metric_does_not_become_a_real_zero(tmp_path, field, bad_value):
+    bad = _summary_rows("fixture", "invalid", 0.9, **{field: bad_value})
+    good = _summary_rows("fixture", "valid", 0.8)
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [bad, good]))
+    rows = compute_leaderboard(tmp_path)
+    assert [row.model for row in rows] == ["valid"]
+
+
+@pytest.mark.parametrize("field", ["provider", "model"])
+@pytest.mark.parametrize("missing", [None, "   ", {}, 123])
+def test_unknown_identity_does_not_rank_a_phantom_model(tmp_path, field, missing):
+    valid = _summary_rows("p", "real", 0.5)
+    invalid = {**_summary_rows("p", "missing", 1.0), field: missing}
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [invalid, valid]))
+    assert [r.key for r in compute_leaderboard(tmp_path, top_n=1)] == [("p", "real")]
+
+
+@pytest.mark.parametrize(
+    ("metric", "invalid"),
+    [
+        ("mean_latency_ms", -40),
+        ("mean_total_tokens", -1),
+        ("mean_cost", -0.01),
+        ("error_rate", -0.1),
+        ("error_rate", 2),
+    ],
+)
+def test_impossible_measurement_does_not_outrank_or_contaminate_real_run(tmp_path, metric, invalid):
+    valid = _summary_rows("p", "valid", 0.9, mean_latency_ms=0, mean_cost=0, error_rate=1)
+    bad = _summary_rows("p", "invalid", 1.0, **{metric: invalid})
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", [bad, valid]))
+    rows = compute_leaderboard(tmp_path)
+    assert [(row.model, row.mean_latency_ms, row.mean_cost, row.error_rate) for row in rows] == [
+        ("valid", 0, 0, 1)
+    ]
+
+
+@pytest.mark.parametrize("invalid_score", [-0.1, 9.0])
+def test_leaderboard_keeps_only_scores_on_the_judge_scale(tmp_path, invalid_score):
+    rows = [
+        _summary_rows("fixture", "bad", invalid_score),
+        _summary_rows("fixture", "zero", 0),
+        _summary_rows("fixture", "one", 1),
+    ]
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", rows))
+    assert [row.model for row in compute_leaderboard(tmp_path)] == ["one", "zero"]
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_boolean_sandbox_rate_is_not_a_measured_fraction(tmp_path, flag):
+    for name, rate in [("valid", 0.25), ("unknown", flag)]:
+        rows = [_summary_rows("fixture", "model", 0.5, sandbox_pass_rate=rate)]
+        _write_summary(tmp_path, [name, "summary.json"], _run_summary(name, rows))
+    (row,) = compute_leaderboard(tmp_path)
+    assert row.runs == 2
+    assert row.sandbox_pass_rate == 0.25
+
+
+@pytest.mark.parametrize("other_fraction", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("measurement", [1e308, float.fromhex("0x1.fffffffffffffp+1023")])
+def test_finite_weighted_metrics_remain_json_serializable(tmp_path, measurement, other_fraction):
+    first = _summary_rows(
+        "fixture",
+        "large",
+        0.6,
+        n=2,
+        mean_latency_ms=measurement,
+        mean_total_tokens=measurement,
+        mean_cost=measurement,
+        error_rate=0.1,
+    )
+    half = _summary_rows(
+        "fixture",
+        "large",
+        0.9,
+        n=3,
+        mean_latency_ms=measurement * other_fraction,
+        mean_total_tokens=measurement * other_fraction,
+        mean_cost=measurement * other_fraction,
+        error_rate=0.2,
+    )
+    control = _summary_rows("fixture", "ordinary", 0.8, n=1)
+    _write_summary(tmp_path, ["one", "summary.json"], _run_summary("one", [first, control]))
+    _write_summary(tmp_path, ["two", "summary.json"], _run_summary("two", [half]))
+    rows = compute_leaderboard(tmp_path)
+    assert [row.model for row in rows] == ["ordinary", "large"]
+    ordinary, large = rows
+    assert ordinary.mean_latency_ms == 100.0
+    assert ordinary.mean_cost == 0.001
+    assert large.runs == 2
+    assert large.cells == 5
+    assert large.mean_judge_score == pytest.approx(0.78)
+    assert large.error_rate == pytest.approx(0.16)
+    expected = measurement * ((2 + 3 * other_fraction) / 5)
+    assert large.mean_latency_ms == pytest.approx(expected)
+    assert large.mean_total_tokens == pytest.approx(expected)
+    assert large.mean_cost == pytest.approx(expected)
+    assert json.loads(json.dumps(to_dict(rows), allow_nan=False))[1]["mean_cost"] == large.mean_cost

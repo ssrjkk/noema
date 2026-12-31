@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import ipaddress
 import math
 import time
@@ -194,7 +193,7 @@ class _RedisSlidingWindowCounter:
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Sliding-window rate limiter.
 
-    Client is identified by API key header or IP address.
+    Client is identified by a verified API key digest or IP address.
     Uses Redis for multi-worker deployments, falls back to in-memory for single-process.
     """
 
@@ -206,7 +205,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         settings = get_settings()
         self._enabled = settings.api.rate_limit_enabled
-        self._key_header = settings.api.api_key_header
         self._trusted_proxies = list(settings.api.trusted_proxies)
 
         # Use Redis if available, otherwise in-memory
@@ -226,18 +224,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
     def _client_key(self, request: Request) -> str:
-        """Extract client identifier: API key or peer IP.
+        """Extract client identifier: verified API key digest or peer IP.
 
         ``X-Forwarded-For`` is only trusted when the direct peer is a configured
         reverse proxy; otherwise a spoofed header could trivially bypass limits.
         """
-        api_key = request.headers.get(self._key_header, "")
-        if api_key:
-            # Hash key to avoid storing raw secrets in memory. Полный дайест,
-            # не усечённый: два разных ключа не должны попасть в один счётчик
-            # из-за обрезки, иначе лимит одного клиента становится лимитом
-            # другого. Это не хранение пароля — дайест только метка бакета.
-            return "k:" + hashlib.sha256(api_key.encode()).hexdigest()
+        # Only the outer authentication middleware can supply a verified digest.
+        # In auth-disabled mode or a standalone rate limiter, a client-provided
+        # header is not an identity and must not create a fresh rate-limit bucket.
+        digest = getattr(request.state, "authenticated_api_key_digest", None)
+        if isinstance(digest, str) and digest:
+            return "k:" + digest
         peer = request.client.host if request.client else ""
         forwarded = request.headers.get("X-Forwarded-For", "")
         if forwarded and peer and _ip_in_trusted(peer, self._trusted_proxies):

@@ -53,6 +53,8 @@ class CircuitBreaker:
         self.state = CircuitState.CLOSED
         self.failure_count = 0
         self.last_failure_time: datetime | None = None
+        self._generation = 0
+        self._probe_inflight = False
 
     async def call(
         self,
@@ -63,16 +65,35 @@ class CircuitBreaker:
         if self.state == CircuitState.OPEN:
             if self._should_attempt_reset():
                 self.state = CircuitState.HALF_OPEN
+                self._generation += 1
+                self._probe_inflight = False
             else:
                 raise CircuitOpenError("Circuit breaker is OPEN")
 
+        generation = self._generation
+        is_probe = self.state == CircuitState.HALF_OPEN
+        if is_probe:
+            if self._probe_inflight:
+                raise CircuitOpenError(
+                    "Circuit breaker is HALF_OPEN; recovery probe already running"
+                )
+            self._probe_inflight = True
+
         try:
             result = await func(*args, **kwargs)
-            self._on_success()
+            if generation == self._generation:
+                self._on_success()
             return result
-        except Exception:
-            self._on_failure()
+        except CircuitOpenError:
+            # A downstream breaker rejection is not a provider failure.
             raise
+        except Exception:
+            if generation == self._generation:
+                self._on_failure()
+            raise
+        finally:
+            if is_probe and generation == self._generation and self.state == CircuitState.HALF_OPEN:
+                self._probe_inflight = False
 
     def _should_attempt_reset(self) -> bool:
         if not self.last_failure_time:
@@ -81,14 +102,20 @@ class CircuitBreaker:
 
     def _on_success(self) -> None:
         self.failure_count = 0
+        if self.state != CircuitState.CLOSED:
+            self._generation += 1
         self.state = CircuitState.CLOSED
+        self._probe_inflight = False
 
     def _on_failure(self) -> None:
         self.failure_count += 1
         self.last_failure_time = datetime.now(UTC)
 
-        if self.failure_count >= self.failure_threshold:
+        if self.state == CircuitState.HALF_OPEN or self.failure_count >= self.failure_threshold:
+            if self.state != CircuitState.OPEN:
+                self._generation += 1
             self.state = CircuitState.OPEN
+            self._probe_inflight = False
             logger.warning("circuit_breaker_opened", failure_count=self.failure_count)
 
 
@@ -122,7 +149,7 @@ class NeuralInterface:
         )
 
     async def start(self) -> None:
-        if not self._batch_processor_task:
+        if self._batch_processor_task is None or self._batch_processor_task.done():
             self._batch_processor_task = asyncio.create_task(self._batch_processor())
             logger.info("batch_processor_started")
 
@@ -292,11 +319,18 @@ class NeuralInterface:
 
     async def _process_batch(self, batch: list[tuple[LLMRequest, asyncio.Future]]) -> None:
         for request, future in batch:
+            # A caller may cancel before its turn. Neither spend a provider
+            # request on it nor let its terminal future abort the remaining batch.
+            if future.done():
+                continue
             try:
-                response = await self._execute_request(request)
-                future.set_result(response)
+                response = await self.circuit_breaker.call(self._execute_request, request)
             except Exception as e:
-                future.set_exception(e)
+                if not future.done():
+                    future.set_exception(e)
+            else:
+                if not future.done():
+                    future.set_result(response)
 
     def _calculate_backoff(self, attempt: int) -> float:
         delay = min(self.base_delay * (2**attempt), self.max_delay)

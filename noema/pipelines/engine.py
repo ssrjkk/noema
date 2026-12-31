@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +45,16 @@ class PipelineStep:
     error: str | None = None
     duration_ms: float = 0.0
 
+    def __post_init__(self) -> None:
+        if type(self.retry_count) is not int or self.retry_count < 0:
+            raise ValueError("retry_count must be a non-negative integer")
+        if (
+            type(self.timeout_seconds) not in (int, float)
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be finite and positive")
+
 
 @dataclass
 class PipelineResult:
@@ -73,7 +85,6 @@ class Pipeline:
     def __init__(self, name: str) -> None:
         self.name = name
         self.steps: list[PipelineStep] = []
-        self._context: dict[str, Any] = {}
         self._on_step_complete: list[Callable] = []
         self._on_error: list[Callable] = []
 
@@ -103,13 +114,23 @@ class Pipeline:
         )
         return self
 
-    def on_step_complete(self, callback: Callable[[dict[str, Any]], Any]) -> Pipeline:
+    def on_step_complete(self, callback: Callable[[PipelineStep], Any]) -> Pipeline:
         self._on_step_complete.append(callback)
         return self
 
-    def on_error(self, callback: Callable[[dict[str, Any]], Any]) -> Pipeline:
+    def on_error(self, callback: Callable[[PipelineStep, str | None], Any]) -> Pipeline:
         self._on_error.append(callback)
         return self
+
+    async def _notify(self, callbacks: list[Callable], *args: Any) -> None:
+        """Notify sync or async observers without losing the pipeline result."""
+        for callback in callbacks:
+            try:
+                value = callback(*args)
+                if inspect.isawaitable(value):
+                    await value
+            except Exception as exc:
+                logger.warning(f"[Pipeline:{self.name}] Observer failed: {exc}")
 
     async def execute(
         self,
@@ -118,8 +139,10 @@ class Pipeline:
         initial_context: dict[str, Any] | None = None,
     ) -> PipelineResult:
         """Execute the pipeline."""
-        self._context = initial_context or {}
-        self._context["task"] = task
+        # Each run owns its context and runtime step state. The pipeline itself
+        # only holds reusable step definitions and hooks.
+        context = dict(initial_context or {})
+        context["task"] = task
 
         result = PipelineResult(
             pipeline_name=self.name,
@@ -128,14 +151,31 @@ class Pipeline:
         )
         t0 = time.monotonic()
 
-        for step in self.steps:
+        for definition in self.steps:
+            step = replace(
+                definition,
+                status=StepStatus.PENDING,
+                result={},
+                error=None,
+                duration_ms=0.0,
+            )
             result.steps.append(step)
 
-            # Condition check
-            if step.condition and not step.condition(self._context):
-                step.status = StepStatus.SKIPPED
-                logger.info(f"[Pipeline:{self.name}] Step '{step.name}' skipped (condition)")
-                continue
+            # An invalid prerequisite must stop the pipeline, as before, but
+            # keep a typed failure result rather than losing completed state.
+            try:
+                if step.condition and not step.condition(context):
+                    step.status = StepStatus.SKIPPED
+                    logger.info(f"[Pipeline:{self.name}] Step '{step.name}' skipped (condition)")
+                    continue
+            except Exception as exc:
+                step.status = StepStatus.FAILED
+                step.error = f"Condition failed: {exc}"
+                result.success = False
+                await self._notify(self._on_step_complete, step)
+                await self._notify(self._on_error, step, step.error)
+                logger.error(f"[Pipeline:{self.name}] Step '{step.name}' failed: {step.error}")
+                break
 
             # Execution with retry
             step.status = StepStatus.RUNNING
@@ -143,25 +183,29 @@ class Pipeline:
 
             for attempt in range(step.retry_count + 1):
                 try:
-                    if step.kernel_name and noema:
-                        kernel = noema.kernels.get(step.kernel_name)
+                    if step.kernel_name:
+                        kernel = noema.kernels.get(step.kernel_name) if noema is not None else None
                         if kernel:
                             step.result = await asyncio.wait_for(
                                 kernel.execute(task, **step.config, phase=step.phase),
                                 timeout=step.timeout_seconds,
                             )
                         else:
-                            step.result = {"error": f"Kernel '{step.kernel_name}' not found"}
+                            step.error = f"Kernel '{step.kernel_name}' not found"
+                            step.result = {"error": step.error}
+                            step.status = StepStatus.FAILED
+                            break
                     elif step.func:
                         step.result = await asyncio.wait_for(
-                            step.func(task, self._context, **step.config),
+                            step.func(task, context, **step.config),
                             timeout=step.timeout_seconds,
                         )
                     else:
                         step.result = {"status": "noop"}
 
+                    step.error = None
                     step.status = StepStatus.COMPLETED
-                    self._context[step.name] = step.result
+                    context[step.name] = step.result
                     break
 
                 except TimeoutError:
@@ -184,19 +228,15 @@ class Pipeline:
             step.duration_ms = (time.monotonic() - step_t0) * 1000
 
             # Hooks
-            for cb in self._on_step_complete:
-                if callable(cb):
-                    await cb(step)
+            await self._notify(self._on_step_complete, step)
 
             if step.status == StepStatus.FAILED:
                 result.success = False
-                for cb in self._on_error:
-                    if callable(cb):
-                        await cb(step, step.error)
+                await self._notify(self._on_error, step, step.error)
                 logger.error(f"[Pipeline:{self.name}] Step '{step.name}' failed: {step.error}")
 
         result.total_duration_ms = max(0.1, (time.monotonic() - t0) * 1000)
-        result.final_output = self._context
+        result.final_output = context
         return result
 
 

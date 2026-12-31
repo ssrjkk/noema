@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from noema.pipelines.engine import (
     Pipeline,
     PipelineResult,
@@ -337,3 +339,142 @@ class TestFactoryPipelines:
         assert pipeline.steps[0].name == "analysis"
         assert pipeline.steps[1].name == "architecture"
         assert pipeline.steps[2].name == "security"
+
+
+async def test_previous_run_result_is_not_mutated_by_later_skip():
+    async def step(task, context):
+        return {"title": task.title}
+
+    pipeline = Pipeline("reusable").add_step(
+        "step", func=step, condition=lambda ctx: ctx["enabled"]
+    )
+    one = _make_task()
+    one.title = "first"
+    initial = {"enabled": True}
+    first = await pipeline.execute(one, initial_context=initial)
+    second = await pipeline.execute(_make_task(), initial_context={"enabled": False})
+    assert initial == {"enabled": True}
+    assert first.steps[0].status == StepStatus.COMPLETED
+    assert first.steps[0].result == {"title": "first"}
+    assert second.steps[0].status == StepStatus.SKIPPED
+    assert second.steps[0].result == {}
+    assert second.steps[0].error is None
+    assert second.steps[0].duration_ms == 0
+
+
+async def test_concurrent_executions_keep_context_and_results_separate():
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def step(task, context):
+        if task.title == "first":
+            entered.set()
+            await release.wait()
+        return {"title": context["task"].title}
+
+    async def second_step(task, context):
+        return {"prior": context["first_step"]["title"]}
+
+    pipeline = (
+        Pipeline("concurrent")
+        .add_step("first_step", func=step)
+        .add_step("second", func=second_step)
+    )
+    one, two = _make_task(), _make_task()
+    one.title, two.title = "first", "second"
+    pending = asyncio.create_task(pipeline.execute(one))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        second = await pipeline.execute(two)
+    finally:
+        release.set()
+    first = await pending
+    assert first.final_output["task"] is one
+    assert second.final_output["task"] is two
+    assert first.final_output["second"] == {"prior": "first"}
+    assert second.final_output["second"] == {"prior": "second"}
+    assert first.steps[0].result == {"title": "first"}
+    assert second.steps[0].result == {"title": "second"}
+
+
+async def test_missing_configured_kernel_is_a_failed_step():
+    noema = MagicMock(kernels={})
+    for engine in (noema, None):
+        pipeline = Pipeline("missing").add_step("step", kernel_name="missing")
+        outcome = await pipeline.execute(_make_task(), noema=engine)
+        assert outcome.success is False
+        assert outcome.failed_steps == 1
+        assert outcome.steps[0].error == "Kernel 'missing' not found"
+        assert outcome.steps[0].result == {"error": "Kernel 'missing' not found"}
+        assert "step" not in outcome.final_output
+
+
+async def test_retry_success_clears_previous_attempt_error():
+    attempt = 0
+
+    async def step(task, context):
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            raise ValueError("transient")
+        return {"ok": True}
+
+    result = (
+        await Pipeline("retry").add_step("step", func=step, retry_count=1).execute(_make_task())
+    )
+    assert result.success
+    assert result.steps[0].error is None
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"retry_count": -1},
+        {"retry_count": True},
+        {"timeout": 0},
+        {"timeout": float("nan")},
+        {"timeout": float("inf")},
+    ],
+)
+def test_invalid_step_configuration_rejected(config):
+    pipeline = Pipeline("validation")
+    with pytest.raises(ValueError):
+        pipeline.add_step("step", **config)
+    assert pipeline.steps == []
+
+
+async def test_sync_observer_and_failed_observer_preserve_result():
+    seen = []
+
+    def failing_observer(step):
+        raise RuntimeError("observer unavailable")
+
+    pipeline = Pipeline("observers").add_step("step")
+    pipeline.on_step_complete(failing_observer).on_step_complete(
+        lambda step: seen.append(step.name)
+    )
+    result = await pipeline.execute(_make_task())
+    assert result.success
+    assert result.completed_steps == 1
+    assert seen == ["step"]
+
+
+async def test_condition_error_records_failure_and_stops_pipeline():
+    def bad_condition(context):
+        raise ValueError("missing local prerequisite")
+
+    body = AsyncMock()
+    later = AsyncMock()
+    observer = AsyncMock()
+    pipeline = Pipeline("condition")
+    pipeline.add_step("guarded", func=body, condition=bad_condition)
+    pipeline.add_step("later", func=later).on_error(observer)
+    result = await pipeline.execute(_make_task())
+    assert not result.success
+    assert result.failed_steps == 1
+    assert result.steps[0].status == StepStatus.FAILED
+    assert result.steps[0].error is not None
+    assert "missing local prerequisite" in result.steps[0].error
+    body.assert_not_called()
+    later.assert_not_called()
+    observer.assert_awaited_once()

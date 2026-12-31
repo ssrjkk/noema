@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from typing import TYPE_CHECKING
 
@@ -101,6 +102,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                         status_code=403,
                         content={"error": "master_required", "message": "Master API key required"},
                     )
+                request.state.authenticated_api_key_digest = hashlib.sha256(
+                    provided_key.encode()
+                ).hexdigest()
                 token = set_tenant_id(tenant_id)
                 try:
                     return await call_next(request)
@@ -133,6 +137,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 )
 
             # Master key uses "default" tenant
+            request.state.authenticated_api_key_digest = hashlib.sha256(
+                provided_key.encode()
+            ).hexdigest()
             token = set_tenant_id("default")
             try:
                 response = await call_next(request)
