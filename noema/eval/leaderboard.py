@@ -137,7 +137,11 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
                 log.warning("leaderboard_skip_invalid_metrics", path=str(run_dir / "summary.json"))
                 continue
             score, latency, tokens, cost, error_rate = metrics
-            if min(latency, tokens, cost) < 0 or not 0.0 <= error_rate <= 1.0:
+            if (
+                not 0.0 <= score <= 1.0
+                or min(latency, tokens, cost) < 0
+                or not 0.0 <= error_rate <= 1.0
+            ):
                 log.warning("leaderboard_skip_invalid_metrics", path=str(run_dir / "summary.json"))
                 continue
             key = (provider, model)
@@ -153,7 +157,11 @@ def compute_leaderboard(root: Path | str, top_n: int = 0) -> list[LeaderboardRow
             out.best_score = score if prev_cells == 0 else max(out.best_score, score)
             out.worst_score = score if prev_cells == 0 else min(out.worst_score, score)
             sandbox = row.get(_SANDBOX_KEY)
-            if isinstance(sandbox, (int, float)) and 0.0 <= sandbox <= 1.0:
+            if (
+                isinstance(sandbox, (int, float))
+                and not isinstance(sandbox, bool)
+                and 0.0 <= sandbox <= 1.0
+            ):
                 # Legacy summaries do not record the sandbox-tested cell count.
                 # Average each observed run's rate once rather than inventing a
                 # denominator or making later runs count more than earlier ones.

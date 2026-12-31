@@ -245,3 +245,24 @@ def test_impossible_measurement_does_not_outrank_or_contaminate_real_run(tmp_pat
     assert [(row.model, row.mean_latency_ms, row.mean_cost, row.error_rate) for row in rows] == [
         ("valid", 0, 0, 1)
     ]
+
+
+@pytest.mark.parametrize("invalid_score", [-0.1, 9.0])
+def test_leaderboard_keeps_only_scores_on_the_judge_scale(tmp_path, invalid_score):
+    rows = [
+        _summary_rows("fixture", "bad", invalid_score),
+        _summary_rows("fixture", "zero", 0),
+        _summary_rows("fixture", "one", 1),
+    ]
+    _write_summary(tmp_path, ["run", "summary.json"], _run_summary("run", rows))
+    assert [row.model for row in compute_leaderboard(tmp_path)] == ["one", "zero"]
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_boolean_sandbox_rate_is_not_a_measured_fraction(tmp_path, flag):
+    for name, rate in [("valid", 0.25), ("unknown", flag)]:
+        rows = [_summary_rows("fixture", "model", 0.5, sandbox_pass_rate=rate)]
+        _write_summary(tmp_path, [name, "summary.json"], _run_summary(name, rows))
+    (row,) = compute_leaderboard(tmp_path)
+    assert row.runs == 2
+    assert row.sandbox_pass_rate == 0.25
